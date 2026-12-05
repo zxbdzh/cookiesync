@@ -1,0 +1,22 @@
+# Cloudflare Worker 部署配置
+# 用法：
+#   wrangler kv namespace create KD     → 把返回的 id 填到下面
+#   wrangler secret put SHARED_KEY      → 设置共享密钥
+#   wrangler deploy
+
+name = "kaodes-hub"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+# 单用户场景不需要 Durable Object，KV 足够；
+# 版本号单调仲裁能容忍 KV 的最终一致性。
+kv_namespaces = [
+  { binding = "KD", id = "在这里填 wrangler kv namespace create KD 返回的 id" }
+]
+
+# 观察日志用；wrangler secret put SHARED_KEY 设置的是 secret，不要写在这里
+# [observability]
+# enabled = true
+
+# 本地调试：wrangler dev
+# 本地调试时 secret 用 --binding 传：wrangler dev --var SHARED_KEY:test123

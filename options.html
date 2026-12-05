@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>登录态同步 · 设置</title>
+    <style>
+      :root {
+        --bg: #f6f7f9;
+        --card: #fff;
+        --line: #e5e7eb;
+        --text: #111827;
+        --muted: #6b7280;
+        --brand: #2563eb;
+        --danger: #b91c1c;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.6 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      }
+      .wrap { max-width: 780px; margin: 0 auto; }
+      h1 { font-size: 19px; margin: 0 0 4px; }
+      .sub { color: var(--muted); margin: 0 0 18px; font-size: 13px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 16px 18px;
+        margin-bottom: 14px;
+      }
+      .card h2 { font-size: 14px; margin: 0 0 12px; }
+      label { display: block; margin-bottom: 10px; font-size: 13px; }
+      label > span { display: block; color: var(--muted); margin-bottom: 4px; font-size: 12px; }
+      input[type="text"],
+      input[type="password"] {
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font: inherit;
+        background: #fff;
+        color: var(--text);
+      }
+      input:focus { outline: 2px solid rgba(37, 99, 235, 0.25); border-color: var(--brand); }
+      .row { display: flex; gap: 10px; }
+      .row > label { flex: 1; }
+      button {
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: #fff;
+        color: var(--text);
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { background: #f3f4f6; }
+      button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+      button.primary:hover { background: #1d4ed8; }
+      button.sm { padding: 3px 9px; font-size: 12px; }
+      button.danger { color: var(--danger); border-color: rgba(185, 28, 28, 0.35); }
+      .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+      .switch { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+      .switch input { width: 16px; height: 16px; }
+      .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; line-height: 1.7; }
+      #msg { font-size: 13px; margin-top: 10px; min-height: 20px; }
+      #msg.ok { color: #15803d; }
+      #msg.err { color: var(--danger); }
+      code { background: #f3f4f6; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+      th { color: var(--muted); font-weight: 500; font-size: 12px; }
+      td.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+      .tag {
+        display: inline-block;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 11px;
+        background: #f3f4f6;
+        color: var(--muted);
+      }
+      .tag.on { background: #dcfce7; color: #166534; }
+      .tag.off { background: #f3f4f6; color: #6b7280; }
+      .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>登录态同步</h1>
+      <p class="sub">
+        默认不同步任何网站。在某个站点上点扩展图标、按「开始同步」之后，它才会工作。
+      </p>
+
+      <div class="card">
+        <h2>同步通道</h2>
+        <label>
+          <span>WebDAV 目录（优先级最高，有网盘就填这个）</span>
+          <input id="davUrl" type="text" placeholder="https://dav.jianguoyun.com/dav/cookiesync" />
+        </label>
+        <div class="row">
+          <label>
+            <span>WebDAV 用户名</span>
+            <input id="davUser" type="text" autocomplete="username" />
+          </label>
+          <label>
+            <span>WebDAV 密码 / 应用密码</span>
+            <input id="davPass" type="password" autocomplete="current-password" />
+          </label>
+        </div>
+        <p class="hint">
+          坚果云：账户 → 安全选项 → 添加应用密码（不能用登录密码）。目录要先建好。
+        </p>
+
+        <div class="row" style="margin-top: 12px">
+          <label>
+            <span>Hub 地址（可选，填了会覆盖 WebDAV）</span>
+            <input id="hubUrl" type="text" placeholder="https://xxx.workers.dev" />
+          </label>
+          <label>
+            <span>Hub 密钥</span>
+            <input id="hubKey" type="password" />
+          </label>
+        </div>
+
+        <div class="switch" style="margin-top: 10px">
+          <input type="checkbox" id="useSyncStorage" />
+          <label for="useSyncStorage" style="margin: 0">都没配时用 Chrome 同步存储兜底（单项限 8KB）</label>
+        </div>
+
+        <div class="acts" style="margin-top: 12px">
+          <button class="primary" id="save">保存</button>
+          <button id="test">测试通道</button>
+        </div>
+        <div id="msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>加密</h2>
+        <div class="switch">
+          <input type="checkbox" id="encrypt" />
+          <label for="encrypt" style="margin: 0">上传前用 AES-GCM 加密（强烈建议开启）</label>
+        </div>
+        <label>
+          <span>同步口令 — 所有设备必须一致，只存在本地，不上传</span>
+          <input id="passphrase" type="password" placeholder="自己编一个，忘了就打不开了" />
+        </label>
+        <p class="hint">
+          算法：PBKDF2-SHA256 派生 200000 次 → AES-GCM 256，盐绑定站点域名，
+          同一个口令在不同站点派生出不同密钥。<b>口令丢失无法恢复</b>，网盘里只剩密文。
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>站点</h2>
+        <div id="sites"><div class="empty">还没有启用任何站点。</div></div>
+        <p class="hint">
+          要新增，打开目标网站 → 点扩展图标 → 按「开始同步」。删除规则不会删掉网盘里的数据。
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>其它</h2>
+        <label>
+          <span>设备名（同步记录里用来区分来源）</span>
+          <input id="deviceName" type="text" />
+        </label>
+        <div class="acts" style="margin-top: 8px">
+          <button class="primary" id="saveOther">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

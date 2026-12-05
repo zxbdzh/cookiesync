@@ -1,0 +1,692 @@
+/**
+ * 同步引擎
+ * ================
+ * 只管三件事：
+ *   1. 站点规则打开/关闭时，注册或注销页面脚本、DNR 规则
+ *   2. 采集（cookie + header）与施加（写回 cookie + 注入 header）
+ *   3. 和通道交换快照，版本号单调仲裁
+ *
+ * 默认什么都不做：没建规则的站点，连 chrome.cookies 都不会去调。
+ */
+
+import {
+  DEF_RULE,
+  HEADER_CANDIDATES,
+  HEADER_DENY,
+  loadCfg,
+  saveCfg,
+  listRules,
+  getRule,
+  putRule,
+  removeRule,
+  getStat,
+  putStat,
+  addEvent,
+  hashOrigin,
+  ensureDeviceName,
+  fingerprint,
+  dedupeCookies,
+  jwtIssuedAt,
+} from './core.js';
+import { channelOf, pullSnapshot, pushSnapshot, probeChannel } from './crypto.js';
+
+const log = (...a) => console.log('[CS]', ...a);
+
+/* ============================================================
+ * DNR：按 origin 注入 header
+ * ========================================================== */
+
+/**
+ * 用 initiatorDomains 而不是 requestDomains：
+ * 页面要同步的 API 往往在另一个域，按「谁发起的请求」匹配才抓得到。
+ */
+function dnrIdFor(origin, name) {
+  let h = 2166136261;
+  const s = `${origin}|${name}`;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return (h % 1900000000) + 1000;
+}
+
+async function clearDnrFor(origin) {
+  const host = new URL(origin).hostname;
+  const rules = await chrome.declarativeNetRequest.getDynamicRules().catch(() => []);
+  const ids = rules
+    .filter(
+      (r) =>
+        r.condition &&
+        Array.isArray(r.condition.initiatorDomains) &&
+        r.condition.initiatorDomains.includes(host)
+    )
+    .map((r) => r.id);
+  if (ids.length) {
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: ids }).catch(() => {});
+  }
+  return ids.length;
+}
+
+async function applyHeaders(origin, headers) {
+  await clearDnrFor(origin);
+
+  const host = new URL(origin).hostname;
+  const entries = Object.entries(headers || {}).filter(
+    ([k, v]) => v && !HEADER_DENY.includes(k.toLowerCase())
+  );
+  if (!entries.length) return 0;
+
+  const rules = entries.map(([name, value]) => ({
+    id: dnrIdFor(origin, name),
+    priority: 100,
+    action: {
+      type: 'modifyHeaders',
+      requestHeaders: [{ header: name, operation: 'set', value: String(value) }],
+    },
+    condition: {
+      initiatorDomains: [host],
+      resourceTypes: ['xmlhttprequest', 'other'],
+    },
+  }));
+
+  await chrome.declarativeNetRequest
+    .updateDynamicRules({ addRules: rules })
+    .catch((e) => log('DNR 写入失败', String(e)));
+  return rules.length;
+}
+
+/* ============================================================
+ * 页面脚本的注册 / 注销
+ * ========================================================== */
+
+async function registerScripts(origin) {
+  const id = `cs-${await hashOrigin(origin)}`;
+  const ids = [id, `${id}-b`];
+  const exists = await chrome.scripting.getRegisteredContentScripts({ ids }).catch(() => []);
+  if (exists.length === 2) return;
+
+  const match = `${origin}/*`;
+  try {
+    await chrome.scripting.registerContentScripts([
+      {
+        id,
+        matches: [match],
+        js: ['src/main-hook.js'],
+        runAt: 'document_start',
+        world: 'MAIN',
+        allFrames: false,
+      },
+      {
+        id: `${id}-b`,
+        matches: [match],
+        js: ['src/bridge.js'],
+        runAt: 'document_start',
+        world: 'ISOLATED',
+        allFrames: false,
+      },
+    ]);
+    await addEvent(origin, '已注入页面脚本');
+  } catch (e) {
+    await addEvent(origin, `注入失败：${String(e).slice(0, 80)}`);
+  }
+}
+
+async function unregisterScripts(origin) {
+  const id = `cs-${await hashOrigin(origin)}`;
+  await chrome.scripting
+    .unregisterContentScripts({ ids: [id, `${id}-b`] })
+    .catch(() => {});
+}
+
+/* ============================================================
+ * 采集
+ * ========================================================== */
+
+async function collectCookies(origin, rule) {
+  const host = new URL(origin).hostname;
+  const all = await chrome.cookies.getAll({ domain: host }).catch(() => []);
+  const named =
+    Array.isArray(rule.cookieNames) && rule.cookieNames.length
+      ? all.filter((c) => rule.cookieNames.includes(c.name))
+      : all;
+
+  const list = named.map((c) => ({
+    name: c.name,
+    value: c.value,
+    domain: c.domain,
+    path: c.path,
+    secure: !!c.secure,
+    httpOnly: !!c.httpOnly,
+    sameSite: c.sameSite || 'unspecified',
+    expirationDate: c.expirationDate || undefined,
+  }));
+
+  // 同名多份时按规则取舍，默认原样保留
+  return dedupeCookies(list, rule.cookieDedup);
+}
+
+async function collectHeaders(origin, rule, stat) {
+  const allowed = new Set(
+    (rule.headerNames || []).map((n) => n.toLowerCase()).filter((n) => !HEADER_DENY.includes(n))
+  );
+  if (!allowed.size) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(stat.headers || {})) {
+    if (allowed.has(k.toLowerCase()) && v) out[k] = v;
+  }
+  return out;
+}
+
+async function buildSnapshot(origin, rule, stat, cfg, device) {
+  const cookies = rule.syncCookies ? await collectCookies(origin, rule) : [];
+  const headers = rule.syncHeaders ? await collectHeaders(origin, rule, stat) : {};
+  const ver = Math.max(Date.now(), Number(stat.remoteVer || 0) + 1, Number(stat.localVer || 0) + 1);
+  return { v: 1, origin, device, ts: Date.now(), ver, cookies, headers };
+}
+
+/* ============================================================
+ * 探针：这份凭证到底还有没有效
+ * ========================================================== */
+
+/**
+ * 很多站点鉴权失败也返回 HTTP 200，只包了一层 `{"code":10005}`。
+ * 所以 healthCheck 允许配「响应体里哪个字段等于什么才算通过」。
+ */
+async function runHealthCheck(origin, rule, stat) {
+  const hc = rule.healthCheck || {};
+  if (!hc.url) return { verdict: 'skip' };
+
+  const headerName =
+    hc.headerName || (rule.headerNames || [])[0] || '';
+  const headers = {};
+  if (headerName && stat.headers && stat.headers[headerName]) {
+    headers[headerName] = stat.headers[headerName];
+  }
+
+  try {
+    const r = await fetch(hc.url, {
+      headers,
+      cache: 'no-store',
+      credentials: 'include', // cookie 型鉴权也带得上
+    });
+
+    if (hc.jsonPath) {
+      const j = await r.json().catch(() => null);
+      const v = String(hc.jsonPath)
+        .split('.')
+        .reduce((o, k) => (o == null ? o : o[k]), j);
+      const pass = hc.equals === null || hc.equals === undefined ? v != null : v === hc.equals;
+      return { verdict: pass ? 'ok' : 'dead', value: v, http: r.status };
+    }
+
+    return { verdict: r.ok ? 'ok' : 'dead', http: r.status };
+  } catch (e) {
+    // 网络问题不等于凭证失效，不要因此清数据
+    return { verdict: 'error', error: String(e).slice(0, 120) };
+  }
+}
+
+/* ============================================================
+ * 施加
+ * ========================================================== */
+
+async function applyCookies(cookies, origin) {
+  let n = 0;
+  for (const c of cookies || []) {
+    const raw = String(c.domain || new URL(origin).hostname);
+    const host = raw.replace(/^\./, '');
+    const detail = {
+      url: `https://${host}${c.path || '/'}`,
+      name: c.name,
+      value: c.value,
+      path: c.path || '/',
+      // 属性全部跟随云端原值：httpOnly 写错会让前端读不到或削弱安全
+      secure: !!c.secure,
+      httpOnly: !!c.httpOnly,
+      sameSite: c.sameSite || 'unspecified',
+    };
+    if (raw.startsWith('.')) detail.domain = raw;
+    if (c.expirationDate) detail.expirationDate = c.expirationDate;
+    try {
+      if (await chrome.cookies.set(detail)) n += 1;
+    } catch (e) {
+      log('写 cookie 失败', c.name, String(e));
+    }
+  }
+  return n;
+}
+
+/** 通知该 origin 下已打开的页面：换了凭证，去修内存里的值 */
+async function broadcast(origin, headers) {
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({ url: [`${origin}/*`] });
+  } catch {
+    return 0;
+  }
+  let n = 0;
+  for (const t of tabs) {
+    if (!t.id) continue;
+    try {
+      await chrome.tabs.sendMessage(t.id, { type: 'apply-headers', headers });
+      n += 1;
+    } catch {}
+  }
+  return n;
+}
+
+/* ============================================================
+ * 同步
+ * ========================================================== */
+
+let busy = new Set();
+
+async function doPush(origin) {
+  const cfg = await loadCfg();
+  const rule = await getRule(origin);
+  if (!rule || !rule.enabled) return { skipped: 'not-enabled' };
+
+  const stat = await getStat(origin);
+  const device = await ensureDeviceName();
+  const snap = await buildSnapshot(origin, rule, stat, cfg, device);
+
+  // 空数据保护：一次失败的采集不能把云端的好数据冲掉
+  if (!snap.cookies.length && !Object.keys(snap.headers).length) {
+    await putStat(origin, { lastResult: 'idle', lastError: '本地没有可同步的内容' });
+    return { skipped: 'empty' };
+  }
+
+  const r = await pushSnapshot(cfg, origin, snap);
+  await putStat(origin, {
+    localVer: snap.ver,
+    remoteVer: snap.ver,
+    syncedAt: Date.now(),
+    lastResult: 'ok',
+    lastError: '',
+    cookieCount: snap.cookies.length,
+    headerCount: Object.keys(snap.headers).length,
+  });
+  await addEvent(
+    origin,
+    `上传 ${snap.cookies.length} cookie / ${Object.keys(snap.headers).length} header`
+  );
+  return { ok: true, ver: snap.ver, r };
+}
+
+async function doPull(origin, { force = false } = {}) {
+  const cfg = await loadCfg();
+  const rule = await getRule(origin);
+  if (!rule || !rule.enabled) return { skipped: 'not-enabled' };
+
+  const stat = await getStat(origin);
+  const remote = await pullSnapshot(cfg, origin);
+  if (!remote) return { skipped: 'empty-remote' };
+
+  const rv = Number(remote.ver) || 0;
+  if (!force && rv <= Number(stat.localVer || 0)) {
+    await putStat(origin, { syncedAt: Date.now(), lastResult: 'ok', lastError: '' });
+    return { inSync: true };
+  }
+
+  const nc = await applyCookies(remote.cookies, origin);
+  const nh = rule.syncHeaders ? await applyHeaders(origin, remote.headers) : 0;
+
+  await putStat(origin, {
+    localVer: rv,
+    remoteVer: rv,
+    remoteDevice: remote.device || '',
+    syncedAt: Date.now(),
+    lastResult: 'ok',
+    lastError: '',
+    cookieCount: nc,
+    headerCount: nh,
+  });
+  await broadcast(origin, remote.headers || {});
+  await addEvent(origin, `采纳云端 v${rv}（${nc} cookie / ${nh} header${remote.device ? ` ← ${remote.device}` : ''}）`);
+
+  // 有些站点的路由守卫只看 cookie 在不在，页面不刷新就不会重读
+  if (rule.reloadAfterApply) {
+    const tabs = await chrome.tabs.query({ url: [`${origin}/*`] }).catch(() => []);
+    for (const t of tabs) {
+      if (t.id) chrome.tabs.reload(t.id).catch(() => {});
+    }
+  }
+
+  return { adopted: true, ver: rv, cookies: nc, headers: nh };
+}
+
+/* ============================================================
+ * 自愈：页面报鉴权失败时
+ * ========================================================== */
+
+/**
+ * 通用做法：不猜站点，直接听页面反馈。
+ * 页面请求出现 401/403 或配置的业务错误码 → 去通道拉一次最新的。
+ * 拉到更新就换，拉不到才认为凭证真的死了。
+ */
+async function clearLocalCredentials(origin, rule) {
+  const host = new URL(origin).hostname;
+  const all = await chrome.cookies.getAll({ domain: host }).catch(() => []);
+  const names =
+    Array.isArray(rule.cookieNames) && rule.cookieNames.length
+      ? rule.cookieNames
+      : [...new Set(all.map((c) => c.name))];
+
+  let n = 0;
+  for (const c of all) {
+    if (!names.includes(c.name)) continue;
+    const hostPart = String(c.domain || host).replace(/^\./, '');
+    try {
+      await chrome.cookies.remove({ url: `https://${hostPart}${c.path || '/'}`, name: c.name });
+      n += 1;
+    } catch {}
+  }
+  await clearDnrFor(origin);
+  await putStat(origin, { headers: {}, cookieCount: 0, headerCount: 0 });
+  return n;
+}
+
+async function onAuthFail(origin, detail) {
+  const rule = await getRule(origin);
+  if (!rule || !rule.enabled) return { ignored: 'not-enabled' };
+  if (!rule.autoHeal) return { ignored: 'autoHeal-off' };
+
+  const tag = detail.code || detail.status || '?';
+  await addEvent(origin, `页面报鉴权失败（${tag}），去云端找新凭证`);
+
+  const before = (await getStat(origin)).localVer;
+  const r = await doPull(origin, { force: true }).catch((e) => ({ error: String(e) }));
+  const after = (await getStat(origin)).localVer;
+
+  if (after > before) {
+    await putStat(origin, { lastResult: 'ok', lastError: '' });
+    return { recovered: true, pulled: r };
+  }
+
+  // 云端也没有更新的 → 本机这份确实死了
+  const hc = await runHealthCheck(origin, rule, await getStat(origin));
+  await putStat(origin, { lastResult: 'dead', lastError: `鉴权失败 ${tag}` });
+
+  let cleared = 0;
+  if (rule.autoClearDead) {
+    cleared = await clearLocalCredentials(origin, rule);
+    await addEvent(origin, `凭证已失效，清掉 ${cleared} 条本地记录`);
+  }
+  return { recovered: false, cleared, health: hc };
+}
+
+async function syncNow(origin, direction = 'both') {
+  if (busy.has(origin)) return { busy: true };
+  busy.add(origin);
+  try {
+    const out = {};
+    if (direction === 'push' || direction === 'both') out.push = await doPush(origin);
+    if (direction === 'pull' || direction === 'both') out.pull = await doPull(origin, { force: direction === 'pull' });
+    return out;
+  } catch (e) {
+    await putStat(origin, { lastResult: 'error', lastError: String(e).slice(0, 200) });
+    await addEvent(origin, `同步失败：${String(e).slice(0, 80)}`);
+    return { error: String(e) };
+  } finally {
+    busy.delete(origin);
+  }
+}
+
+/* ============================================================
+ * 站点开关
+ * ========================================================== */
+
+async function enableSite(origin) {
+  const rule = (await getRule(origin)) || (await putRule(origin, { enabled: true }));
+  await putRule(origin, { enabled: true });
+  await registerScripts(origin);
+  await addEvent(origin, '开始同步');
+  // 打开后立刻上传一次，让其他设备马上能用
+  const r = await syncNow(origin, 'both');
+  return { rule: await getRule(origin), result: r };
+}
+
+async function disableSite(origin) {
+  await putRule(origin, { enabled: false });
+  await unregisterScripts(origin);
+  await clearDnrFor(origin);
+  await addEvent(origin, '已停止同步');
+  return { rule: await getRule(origin) };
+}
+
+/* ============================================================
+ * 消息路由
+ * ========================================================== */
+
+async function siteInfo(origin) {
+  const cfg = await loadCfg();
+  const rule = await getRule(origin);
+  const stat = await getStat(origin);
+  return {
+    origin,
+    channel: channelOf(cfg),
+    encrypt: cfg.encrypt,
+    rule,
+    stat: {
+      ...stat,
+      headers: Object.fromEntries(
+        Object.entries(stat.headers || {}).map(([k, v]) => [k, fingerprint(v)])
+      ),
+    },
+    candidates: HEADER_CANDIDATES,
+  };
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    try {
+      switch (msg && msg.type) {
+        case 'site-info':
+          sendResponse(await siteInfo(msg.origin));
+          break;
+
+        case 'site-enable':
+          sendResponse(await enableSite(msg.origin));
+          break;
+
+        case 'site-disable':
+          sendResponse(await disableSite(msg.origin));
+          break;
+
+        case 'rule-update':
+          sendResponse({ rule: await putRule(msg.origin, msg.patch || {}) });
+          break;
+
+        case 'sync-now':
+          sendResponse(await syncNow(msg.origin, msg.direction || 'both'));
+          break;
+
+        case 'rules-list':
+          sendResponse(await listRules());
+          break;
+
+        case 'rule-delete': {
+          await disableSite(msg.origin);
+          await removeRule(msg.origin);
+          sendResponse({ ok: true });
+          break;
+        }
+
+        case 'test-channel': {
+          const cfg = await loadCfg();
+          const r = await probeChannel(cfg, msg.origin || 'https://example.com');
+          sendResponse(r);
+          break;
+        }
+
+        case 'auth-fail':
+          sendResponse(
+            await onAuthFail(msg.origin, { code: msg.code, status: msg.status, url: msg.url })
+          );
+          break;
+
+        case 'clear-local': {
+          const rule = (await getRule(msg.origin)) || DEF_RULE;
+          const n = await clearLocalCredentials(msg.origin, rule);
+          await addEvent(msg.origin, `手动清掉本地凭证 ${n} 条`);
+          sendResponse({ ok: true, cleared: n });
+          break;
+        }
+
+        case 'health-check': {
+          const rule = await getRule(msg.origin);
+          if (!rule) {
+            sendResponse({ verdict: 'skip' });
+            break;
+          }
+          const st = await getStat(msg.origin);
+          sendResponse(await runHealthCheck(msg.origin, rule, st));
+          break;
+        }
+
+        case 'cfg-changed':
+          sendResponse({ ok: true });
+          break;
+
+        case 'open-options':
+          chrome.runtime.openOptionsPage();
+          sendResponse({ ok: true });
+          break;
+
+        /* ---- 页面世界报上来的东西 ---- */
+
+        case 'header-seen': {
+          // 只有已启用的站点才收，未启用的站点什么都不记
+          const origin = msg.origin;
+          const rule = await getRule(origin);
+          if (!rule || !rule.enabled) {
+            sendResponse({ ignored: true });
+            break;
+          }
+          const name = String(msg.name || '').toLowerCase();
+          if (!name || HEADER_DENY.includes(name)) {
+            sendResponse({ ignored: true });
+            break;
+          }
+
+          const stat = await getStat(origin);
+          const headers = { ...(stat.headers || {}) };
+          // 值变了才写，避免每个请求都刷一次 storage
+          if (headers[name] !== msg.value) {
+            headers[name] = String(msg.value).slice(0, 8192);
+            await putStat(origin, { headers });
+          }
+
+          // 自动发现：候选名单里的 header 直接进规则
+          if (
+            rule.autoDetectHeaders &&
+            HEADER_CANDIDATES.includes(name) &&
+            !(rule.headerNames || []).map((x) => x.toLowerCase()).includes(name)
+          ) {
+            const next = [...(rule.headerNames || []), name];
+            await putRule(origin, { headerNames: next });
+            await addEvent(origin, `发现新 header：${name}`);
+          }
+          sendResponse({ ok: true });
+          break;
+        }
+
+        case 'headers-snapshot': {
+          // 页面刷新前把内存里所有 header 一次性交出来
+          const origin = msg.origin;
+          const rule = await getRule(origin);
+          if (!rule || !rule.enabled) {
+            sendResponse({ ignored: true });
+            break;
+          }
+          const stat = await getStat(origin);
+          const merged = { ...(stat.headers || {}) };
+          for (const [k, v] of Object.entries(msg.headers || {})) {
+            const name = k.toLowerCase();
+            if (HEADER_DENY.includes(name)) continue;
+            if (v) merged[name] = String(v).slice(0, 8192);
+          }
+          await putStat(origin, { headers: merged });
+          sendResponse({ ok: true, count: Object.keys(merged).length });
+          break;
+        }
+
+        case 'watch-list': {
+          // bridge 问「这个站点要盯哪些 header、按什么标准判失效」
+          const rule = await getRule(msg.origin);
+          if (!rule || !rule.enabled) {
+            sendResponse({ names: [], autoDetect: false, enabled: false });
+            break;
+          }
+          sendResponse({
+            enabled: true,
+            names: rule.headerNames || [],
+            autoDetect: !!rule.autoDetectHeaders,
+            candidates: HEADER_CANDIDATES,
+            deny: HEADER_DENY,
+            failCodes: rule.authFailCodes || [],
+            failStatus: rule.authFailStatus || [401, 403],
+          });
+          break;
+        }
+
+        default:
+          sendResponse({ ok: false, error: 'unknown-message' });
+      }
+    } catch (e) {
+      sendResponse({ ok: false, error: String(e) });
+    }
+  })();
+  return true;
+});
+
+/* ============================================================
+ * 启动
+ * ========================================================== */
+
+async function boot() {
+  await ensureDeviceName();
+
+  // 把已启用的站点重新挂上（扩展更新/浏览器重启后动态脚本会丢）
+  const rules = await listRules();
+  for (const r of rules) {
+    if (!r.enabled) continue;
+    await registerScripts(r.origin);
+    const stat = await getStat(r.origin);
+    if (Object.keys(stat.headers || {}).length) {
+      await applyHeaders(r.origin, stat.headers);
+    }
+  }
+
+  try {
+    await chrome.alarms.create('cs-tick', { periodInMinutes: 3 });
+  } catch {}
+  log('boot 完成，已启用站点', rules.filter((r) => r.enabled).length);
+}
+
+chrome.runtime.onInstalled.addListener(() => boot().catch((e) => log('boot 失败', String(e))));
+chrome.runtime.onStartup.addListener(() => boot().catch((e) => log('boot 失败', String(e))));
+
+chrome.alarms.onAlarm.addListener(async (a) => {
+  if (a.name !== 'cs-tick') return;
+  // 每 3 分钟给已启用的站点做一次「拉取」，让别的设备登录后能跟上来
+  const rules = await listRules();
+  for (const r of rules) {
+    if (!r.enabled) continue;
+    await doPull(r.origin).catch(() => {});
+  }
+});
+
+boot().catch((e) => log('boot 失败', String(e)));
+
+globalThis.__CS__ = {
+  enableSite,
+  disableSite,
+  syncNow,
+  doPush,
+  doPull,
+  collectCookies,
+  applyCookies,
+  applyHeaders,
+  siteInfo,
+};

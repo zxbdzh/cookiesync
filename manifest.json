@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "登录态同步",
+  "version": "1.0.0",
+  "description": "按站点手动开启的 cookie + header 同步。默认不同步任何网站。",
+  "minimum_chrome_version": "111",
+  "permissions": [
+    "storage",
+    "cookies",
+    "declarativeNetRequest",
+    "scripting",
+    "activeTab",
+    "tabs",
+    "alarms"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "src/background.js", "type": "module" },
+  "action": {
+    "default_title": "登录态同步",
+    "default_popup": "popup.html"
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": true }
+}

@@ -1,0 +1,5 @@
+node_modules/
+*.log
+hub/hub-data.json
+.DS_Store
+Thumbs.db

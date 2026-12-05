@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>登录态同步</title>
+    <style>
+      :root {
+        --bg: #111827;
+        --fg: #e5e7eb;
+        --muted: #9ca3af;
+        --line: rgba(255, 255, 255, 0.08);
+        --btn: #1f2937;
+        --btn-hover: #374151;
+        --brand: #2563eb;
+        --danger: #dc2626;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        width: 320px;
+        background: var(--bg);
+        color: var(--fg);
+        font: 12px/1.55 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .hd {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; flex: none; }
+      .host { flex: 1; font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      button {
+        padding: 5px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        background: var(--btn);
+        color: var(--fg);
+        border: 1px solid var(--line);
+        font: inherit;
+        font-size: 11.5px;
+      }
+      button:hover { background: var(--btn-hover); }
+      button.primary { background: var(--brand); border-color: var(--brand); }
+      button.primary:hover { background: #1d4ed8; }
+      button.danger { background: transparent; border-color: rgba(220, 38, 38, 0.5); color: #fca5a5; }
+      button.danger:hover { background: rgba(220, 38, 38, 0.15); }
+      button:disabled { opacity: 0.45; cursor: default; }
+
+      .section { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+      .section:last-of-type { border-bottom: none; }
+      .row { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+      .row label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+      .row .grow { flex: 1; }
+      .muted { color: var(--muted); }
+      .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+
+      .hlist { margin-top: 6px; max-height: 132px; overflow: auto; }
+      .hitem {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 0;
+      }
+      .hitem input { flex: none; }
+      .hitem .n { flex: 1; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+      .hitem .v { color: var(--muted); font-size: 10.5px; }
+
+      .acts { display: flex; gap: 6px; padding: 8px 12px; }
+      .acts button { flex: 1; }
+
+      .empty { padding: 16px 14px; color: var(--muted); line-height: 1.7; }
+      .warn { color: #fbbf24; }
+      .err { color: #fca5a5; }
+      .log { padding: 6px 12px 10px; color: var(--muted); font-size: 10.5px; max-height: 70px; overflow: auto; }
+      .log div { margin: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .hidden { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="unsupported" class="empty hidden">
+      这个页面上没法用。<br />打开一个普通网页（http / https）再点图标。
+    </div>
+
+    <div id="main" class="hidden">
+      <div class="hd">
+        <span class="dot" id="dot"></span>
+        <span class="host" id="host">—</span>
+        <button id="toggle" class="primary">开始同步</button>
+      </div>
+
+      <div class="section hidden" id="presetBox">
+        <div class="row">
+          <span class="grow muted" id="presetNote"></span>
+          <button id="applyPreset">套用预设</button>
+        </div>
+      </div>
+
+      <div class="section" id="opts">
+        <div class="row">
+          <label><input type="checkbox" id="syncCookies" /> Cookie</label>
+          <span class="grow muted" id="cookieInfo">—</span>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="syncHeaders" /> Header</label>
+          <span class="grow muted" id="headerInfo">—</span>
+        </div>
+        <div class="hlist" id="hlist"></div>
+      </div>
+
+      <div class="section">
+        <div class="row"><span class="muted" style="width: 44px">通道</span><span class="mono" id="ch">—</span></div>
+        <div class="row"><span class="muted" style="width: 44px">状态</span><span id="state">—</span></div>
+      </div>
+
+      <div class="acts">
+        <button id="sync">立即同步</button>
+        <button id="pull">用云端覆盖</button>
+      </div>
+      <div class="acts">
+        <button id="opt">设置</button>
+        <button id="clear">清掉本机凭证</button>
+      </div>
+      <div class="acts">
+        <button id="del" class="danger">删除规则</button>
+      </div>
+
+      <div class="log" id="log"></div>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
