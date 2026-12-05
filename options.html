@@ -162,6 +162,33 @@
       </div>
 
       <div class="card">
+        <h2>模板（给 Agent 用）</h2>
+        <p class="hint" style="margin-top: 0">
+          配合仓库里的 <code>mcp/server.mjs</code>，可以让 Claude Code / Codex / DSH
+          直接读写这些站点规则。你只要说「帮我配 xxx 站」，它调工具生成规则，
+          然后把下面的 JSON 粘回去，或者用导出的文件互相传。
+        </p>
+        <div class="acts">
+          <button id="exportTpl">导出全部模板</button>
+          <button id="importTpl">导入模板文件</button>
+          <input type="file" id="importFile" accept=".json,application/json" style="display: none" />
+        </div>
+        <textarea
+          id="pasteBox"
+          placeholder="也可以直接把 Agent 给的 JSON 粘在这里，然后点下面的按钮"
+          style="width: 100%; height: 92px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: 12px/1.5 ui-monospace, Consolas, monospace; resize: vertical"
+        ></textarea>
+        <div class="acts" style="margin-top: 8px">
+          <button id="importPaste">从粘贴内容导入</button>
+        </div>
+        <div id="tplMsg" style="font-size: 13px; margin-top: 8px; min-height: 18px"></div>
+        <p class="hint">
+          导入的模板会<b>立即启用</b>。新增的站点要打开一次才会开始采集，
+          在那之前本机什么都不会读。
+        </p>
+      </div>
+
+      <div class="card">
         <h2>其它</h2>
         <label>
           <span>设备名（同步记录里用来区分来源）</span>

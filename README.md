@@ -175,12 +175,26 @@ WebDAV 往返、规则 CRUD、状态上限、同名 cookie 去重、内置预设
 
 ```bash
 cd cookiesync
-node test/core.test.mjs   # 22 项：加解密、通道、哈希、WebDAV 往返、规则、状态
+node test/core.test.mjs   # 30 项：加解密、通道、哈希、WebDAV 往返、规则、状态、cookie 去重、预设
+node test/mcp.test.mjs    # 19 项：MCP 握手、九个工具、校验、导入导出
 ```
+
+## 让 Agent 帮你配
+
+仓库里带了一个 MCP server（`mcp/server.mjs`，零依赖）。配好之后你可以直接说
+「帮我配一下 xxx.com」，agent 调工具生成规则，给你一段 JSON 粘回扩展即可。
+
+配置方法和工具清单见 [mcp/README.md](mcp/README.md)。
+
+一句话概括分工：
+
+- **MCP** 管「这个站点该怎么配」（模板，存在 `~/.cookiesync/templates.json`）
+- **扩展** 管「现在这个站点有什么」（运行时数据，在浏览器里）
+- 两边靠 JSON 互导，谁都不需要读对方的内部存储
 
 ## 还没做
 
-- 站点列表批量导入/导出
+- 站点列表批量导入/导出（现在是整包导出，不能选）
 - 定时全站巡检（现在只有已启用站点每 3 分钟拉一次）
 - 密码接管的 UI（现在完全靠用户手动点开关）
 - 同步历史版本（通道里只保留最新一份）
