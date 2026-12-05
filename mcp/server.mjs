@@ -543,7 +543,7 @@ rl.on('line', (line) => {
         reply(id, {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'cookiesync', version: '1.0.0' },
+          serverInfo: { name: 'cookiesync', version: '0.0.1' },
         });
         break;
 
