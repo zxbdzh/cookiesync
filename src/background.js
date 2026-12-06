@@ -633,6 +633,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (headers[name] !== msg.value) {
             headers[name] = String(msg.value).slice(0, 8192);
             await putStat(origin, { headers });
+            // 页面换了新值（典型：重新登录后拿到的 token），DNR 规则也要跟着换。
+            // 否则网络层仍把云端旧 token 塞进请求，页面刚登录就被判过期。
+            const watched = (rule.headerNames || []).map((x) => String(x).toLowerCase());
+            if (rule.syncHeaders && watched.includes(name)) {
+              await applyHeaders(origin, headers);
+            }
           }
 
           // 自动发现：候选名单里的 header 直接进规则
@@ -646,6 +652,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             await addEvent(origin, `发现新 header：${name}`);
           }
           sendResponse({ ok: true });
+          break;
+        }
+
+        case 'suspend-headers': {
+          // 登录页正在换会话，先撤掉 DNR 旧 token；登录成功后的下一次同步会恢复。
+          const removed = await clearDnrFor(msg.origin);
+          sendResponse({ ok: true, removed });
           break;
         }
 

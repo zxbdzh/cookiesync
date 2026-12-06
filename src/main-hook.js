@@ -62,6 +62,10 @@
     post('seen', { name: n, value: s });
   };
 
+  // 登录页正在建立新会话：页面值优先，扩展自己也不注入旧 token。
+  // 否则登录接口返回的新 token 会被云端旧值顶掉，页面立刻判定「登录已过期」。
+  const isLoginPage = () => /^\/login(\/|$)/i.test(location.pathname);
+
   /* ---------- 响应侧：把鉴权失败报上去 ---------- */
 
   let failCodes = [];
@@ -109,7 +113,10 @@
         const n = String(name).toLowerCase();
         if (interesting(n)) {
           const v = String(value);
-          if (watch.has(n) && current[n] && v !== current[n]) {
+          if (isLoginPage()) {
+            // 登录页只上报，不用云端旧值替换页面自己的新 token
+            report(n, v);
+          } else if (watch.has(n) && current[n] && v !== current[n]) {
             // 页面自己换了新值（典型：重新登录后拿到的 token）就以页面为准。
             // 继续用云端旧值覆盖，会让刚登录成功的请求立刻被判过期。
             if (captured[n] !== v) {
@@ -169,6 +176,11 @@
         for (const [k, v] of h.entries()) {
           const n = String(k).toLowerCase();
           if (!interested(n)) continue;
+          if (isLoginPage()) {
+            // 同 XHR：登录页放行页面值
+            report(n, v);
+            continue;
+          }
           if (watch.has(n) && current[n] && v !== current[n]) {
             // 同 XHR：页面已经换了新值就让页面赢，别拿云端旧值盖回去。
             if (captured[n] !== v) {

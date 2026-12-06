@@ -47,6 +47,12 @@
         failCodes: r.failCodes || [],
         failStatus: r.failStatus || [401, 403],
       });
+      // 登录页正在建立新会话：先把 DNR 旧 token 撤掉，避免登录接口返回的新 token
+      // 被网络层覆盖成云端旧值，页面立刻判定「登录已过期」。
+      // 登录成功页面跳转后，下一次同步会自动用新凭证恢复注入。
+      if (/^\/login(\/|$)/i.test(location.pathname)) {
+        await call('suspend-headers', { origin });
+      }
     }
   }
 
