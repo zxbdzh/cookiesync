@@ -247,22 +247,38 @@ claude mcp add --scope user cookiesync -- node <项目绝对路径>/mcp/server.m
 也可以直接看文件：浏览器开着时 `%USERPROFILE%\.cookiesync\host.json` 存在；
 关掉浏览器它会消失（本地桥跟着浏览器走）。
 
-### 5. 把这段话发给 AI
+### 5. 把这段话发给 AI（会自动帮你配）
 
-前提：这个客户端已经按第 3 步配好 cookiesync MCP，`runtime_status` 这些工具能在它的工具表里看到。
-没配的话 AI 会反问你要「桥接端口」和「启动命令」——端口不用给，扩展界面里也没有这个信息；
-桥接是 stdio 命令，端口由 MCP server 自己从 `~/.cookiesync/host.json` 读。
-
-装好后把下面整段复制给 Agent（Claude Code、Codex 都行），之后就能直接说人话了：
+没配过 MCP 也能直接发。这段会先让 AI 检查自己的工具表，缺什么补什么：装桥、重载扩展、注册 MCP，
+然后让你重启一次。重启后再说一句就能验证。
 
 ```text
-我装了 cookiesync 扩展，它已通过本地桥接上你这边的 MCP 工具，用途是跨设备同步指定网站的登录态（cookie + 请求头）。
-请按这个顺序工作：
+我装了 cookiesync 扩展，用途是跨设备同步指定网站的登录态（cookie + 请求头）。
+请先把它的 MCP 工具接到当前客户端，然后开始工作。
+
+先看你自己的工具表：如果已经有 runtime_status、apply_template、diagnose 这些工具，
+跳过下面的配置，直接按最后的工作顺序来。
+
+配置（工具表里没有时）：
+1. 找源码：在本机找 cookiesync 目录（里面有 mcp/server.mjs 和 mcp/install-host.mjs）。
+   找不到就从 https://github.com/zxbdzh/cookiesync 克隆一份，告诉我放在哪。
+2. 装桥：在源码目录跑 node mcp/install-host.mjs
+   扩展 ID 不是默认值 jmekkkejjfnikdebfoiedmchpehjomip 时加 --ext-id=<ID>，ID 在 chrome://extensions 里看。
+   然后到 chrome://extensions 对 cookiesync 扩展点一次「重新加载」。
+   端口不用管：桥是 native messaging host，端口由 MCP server 自己从 ~/.cookiesync/host.json 读，
+   扩展界面里没有端口可填。
+3. 注册 MCP：
+   - Claude Code：claude mcp add --scope user cookiesync -- node <源码绝对路径>/mcp/server.mjs
+   - Codex：~/.codex/config.toml 里加 [mcp_servers.cookiesync]，command = "node"，args = ["<路径>"]
+   - 其它客户端：找它自己的 MCP 配置文件，写同样的 command 和 args
+4. 告诉我需要重启。我重启后你再调 runtime_status 验证。
+
+之后的工作顺序：
 1. 先调 runtime_status，看每个站点的实时同步状态和最近事件
-2. 要新增站点时：先 schema 看清字段，再 suggest <origin> 拿推荐配置，最后 apply_template 直接写进扩展
+2. 新增站点：先 schema 看清字段，再 suggest <origin> 拿推荐配置，最后 apply_template 写进扩展
 3. 配完调 diagnose 确认没有配置问题；需要立即生效就 sync_now
-4. 凭证只会以指纹形式返回，不要试图读取或索要明文
-如果报「还没连上浏览器」，先确认扩展在 chrome://extensions 里重新加载过、浏览器开着，再重试。
+4. 凭证只会以指纹形式返回，不要读取或索要明文
+如果报「还没连上浏览器」，先确认扩展重新加载过、浏览器开着，再重试。
 ```
 
 之后可以直接说「帮我把 xxx.com 的登录态同步起来」「看看怎么没同步」。
