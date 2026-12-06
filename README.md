@@ -177,20 +177,24 @@ WebDAV 往返、规则 CRUD、状态上限、同名 cookie 去重、内置预设
 cd cookiesync
 node test/core.test.mjs   # 30 项：加解密、通道、哈希、WebDAV 往返、规则、状态、cookie 去重、预设
 node test/mcp.test.mjs    # 19 项：MCP 握手、九个工具、校验、导入导出
+node test/host.test.mjs   # 4 项：本地桥的转发、令牌校验、扩展离线报错
 ```
 
 ## 让 Agent 帮你配
 
-仓库里带了一个 MCP server（`mcp/server.mjs`，零依赖）。配好之后你可以直接说
-「帮我配一下 xxx.com」，agent 调工具生成规则，给你一段 JSON 粘回扩展即可。
+仓库里带了一个 MCP server（`mcp/server.mjs`，零依赖）。
 
-配置方法和工具清单见 [mcp/README.md](mcp/README.md)。
+默认模式下 agent 管模板库，生成规则后给你一段 JSON，你粘回扩展。
+装一次本地桥（`node mcp/install-host.mjs`）之后，agent 可以直接读扩展的实时状态、
+把规则写进去、触发同步，不用再来回粘贴。
+
+配置方法、安装步骤和工具清单见 [mcp/README.md](mcp/README.md)。
 
 一句话概括分工：
 
-- **MCP** 管「这个站点该怎么配」（模板，存在 `~/.cookiesync/templates.json`）
-- **扩展** 管「现在这个站点有什么」（运行时数据，在浏览器里）
-- 两边靠 JSON 互导，谁都不需要读对方的内部存储
+- **MCP** 管「这个站点该怎么配」和（装了桥之后）「现在同步得怎么样」
+- **扩展** 管「现在这个站点有什么」，凭证本身不出浏览器
+- 没装桥时靠 JSON 互导，谁都不需要读对方的内部存储
 
 ## 还没做
 

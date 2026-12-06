@@ -29,6 +29,7 @@ import {
   jwtIssuedAt,
 } from './core.js';
 import { channelOf, pullSnapshot, pushSnapshot, probeChannel } from './crypto.js';
+import { initNative } from './native.js';
 
 const log = (...a) => console.log('[CS]', ...a);
 
@@ -761,3 +762,6 @@ globalThis.__CS__ = {
   applyHeaders,
   siteInfo,
 };
+
+// 连接本地 host（未安装时静默重试，不影响扩展本身工作）
+initNative(globalThis.__CS__);

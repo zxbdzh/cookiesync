@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import net from 'node:net';
 import { createInterface } from 'node:readline';
 
 // 允许用 COOKIESYNC_HOME 覆盖，测试和自定义部署都用得上
@@ -192,6 +193,123 @@ function validate(origin, rule) {
 }
 
 /* ============================================================
+ * 本地桥（可选）
+ * ==========================================================
+ * host 由 Chrome 拉起，端口和令牌写在 ~/.cookiesync/host.json。
+ * 没装 host 时这里全部静默降级为「未连接」，模板库功能照常可用。
+ */
+
+const INFO_FILE = path.join(HOME_DIR, 'host.json');
+
+function readHostInfo() {
+  try {
+    const j = JSON.parse(fs.readFileSync(INFO_FILE, 'utf8'));
+    return j && j.port && j.token ? j : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 一问一答，用完就断。每次调用最多几秒，
+ * 比维护长连接省掉重连、超时和僵尸 socket 的一堆状态。
+ */
+function hostRequest(method, params = {}, timeoutMs = 30000) {
+  const info = readHostInfo();
+  if (!info) {
+    return Promise.resolve({
+      ok: false,
+      error:
+        '还没连上浏览器。先在 cookiesync 目录运行 `node mcp/install-host.mjs`，' +
+        '再到 chrome://extensions 重新加载扩展，并确认浏览器开着。',
+    });
+  }
+
+  return new Promise((resolve) => {
+    let done = false;
+    let buf = '';
+    let socket;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        socket && socket.destroy();
+      } catch {}
+      resolve(v);
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: '扩展响应超时' }), timeoutMs);
+
+    socket = net.connect(info.port, '127.0.0.1');
+    socket.setEncoding('utf8');
+    socket.on('connect', () => {
+      socket.write(JSON.stringify({ id: 1, token: info.token, method, params }) + '\n');
+    });
+    socket.on('data', (chunk) => {
+      buf += chunk;
+      const i = buf.indexOf('\n');
+      if (i === -1) return;
+      let msg;
+      try {
+        msg = JSON.parse(buf.slice(0, i));
+      } catch {
+        return finish({ ok: false, error: 'host 返回了无法解析的数据' });
+      }
+      if (msg.error) finish({ ok: false, error: String(msg.error) });
+      else finish({ ok: true, result: msg.result });
+    });
+    socket.on('error', (e) => {
+      // Chrome 退出时会直接杀 host 进程，来不及删 host.json，留下一个连不上的端口。
+      // 这里顺手清掉，避免下次又读到同一个死地址。
+      if (e.code === 'ECONNREFUSED' || e.code === 'ECONNRESET') {
+        try {
+          fs.unlinkSync(INFO_FILE);
+        } catch {}
+        return finish({
+          ok: false,
+          error: '浏览器里的扩展没在监听：打开浏览器并确认扩展已启用，再重试',
+        });
+      }
+      finish({ ok: false, error: `连不上 host：${e.code || e.message}` });
+    });
+  });
+}
+
+/** 把运行状态翻译成人能看的结论，而不是让 Agent 自己猜 */
+function analyze(status) {
+  const findings = [];
+  const push = (level, text) => findings.push({ level, text });
+
+  if (!status.deviceName) push('warn', '还没有设备名，云端快照里认不出这台机器');
+  if (status.channel === 'none') {
+    push('error', '没有可用的同步通道：需要在扩展设置里填 WebDAV / 自建服务，或开启浏览器同步存储');
+  }
+  if (!status.rules.length) push('info', '还没有任何站点规则');
+
+  for (const rule of status.rules) {
+    const s = status.stats[rule.origin] || {};
+    if (!rule.enabled) {
+      push('info', `${rule.origin} 规则存在但未启用`);
+      continue;
+    }
+    if (s.lastResult === 'error') push('error', `${rule.origin} 最近一次同步报错：${s.lastError || '未知'}`);
+    if (s.lastResult === 'dead') push('error', `${rule.origin} 凭证已失效，需要在任意设备重新登录一次`);
+    if (rule.syncHeaders && !(rule.headerNames || []).length && !rule.autoDetectHeaders) {
+      push('warn', `${rule.origin} 开了 header 同步，但没选 header 也没开自动发现，等于没同步 header`);
+    }
+    if (!s.syncedAt) push('warn', `${rule.origin} 还没有成功同步过`);
+    else if (Date.now() - s.syncedAt > 7 * 864e5) {
+      push('info', `${rule.origin} 已 ${Math.round((Date.now() - s.syncedAt) / 864e5)} 天没同步`);
+    }
+    if (!s.cookieCount && !s.headerCount) {
+      push('warn', `${rule.origin} 本机还没采集到任何凭证，先打开站点登录一次`);
+    }
+  }
+
+  return findings;
+}
+
+/* ============================================================
  * 工具
  * ========================================================== */
 
@@ -286,6 +404,54 @@ const tools = [
       required: ['json'],
     },
   },
+  {
+    name: 'runtime_status',
+    description:
+      '直连浏览器里的扩展，读实时运行状态：设备名、通道、每个站点的规则和最近一次同步结果（版本号、成功与否、采集到的 cookie/header 数量、最近事件）。需要先运行 install-host.mjs 并重载扩展。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'apply_template',
+    description:
+      '把规则直接写进浏览器里的扩展并启用，不用再导出 JSON 手工粘贴。不传 rule 时按顺序取：已存模板 → 内置推荐 → 通用起步模板。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        origin: { type: 'string', description: '如 https://example.com' },
+        rule: { type: 'object', description: '可选，不传就用模板库/内置推荐' },
+        enable: {
+          type: 'boolean',
+          description: '是否立即启用并同步一次，默认 true',
+        },
+      },
+      required: ['origin'],
+    },
+  },
+  {
+    name: 'sync_now',
+    description: '让扩展立刻对某个站点执行一次同步，返回结果和最新状态。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        origin: { type: 'string' },
+        direction: {
+          type: 'string',
+          enum: ['both', 'push', 'pull'],
+          description: 'both=上传并拉取（默认），push=只上传本机，pull=只拉取云端',
+        },
+      },
+      required: ['origin'],
+    },
+  },
+  {
+    name: 'diagnose',
+    description:
+      '读取扩展实时状态并给出结论：通道是否配置、规则是否启用、凭证失效、header 配置空转、长时间没同步等。配置有疑问时先跑这个。',
+    inputSchema: {
+      type: 'object',
+      properties: { origin: { type: 'string', description: '只看某个站点；留空看全部' } },
+    },
+  },
 ];
 
 /* ============================================================
@@ -359,7 +525,7 @@ function summarize(rule) {
   return parts.join(' · ');
 }
 
-function handle(name, args) {
+async function handle(name, args) {
   const db = load();
 
   switch (name) {
@@ -495,6 +661,114 @@ function handle(name, args) {
       return { imported: n, skipped: problems.length, problems };
     }
 
+    /* ---- 直连扩展 ---- */
+
+    case 'runtime_status': {
+      const r = await hostRequest('status.get');
+      if (!r.ok) return { connected: false, error: r.error };
+      const s = r.result;
+      return {
+        connected: true,
+        deviceName: s.deviceName,
+        channel: s.channel,
+        encrypt: s.encrypt,
+        sites: s.rules.map((rule) => {
+          const st = s.stats[rule.origin] || {};
+          return {
+            origin: rule.origin,
+            enabled: !!rule.enabled,
+            summary: summarize(rule),
+            localVer: st.localVer,
+            remoteVer: st.remoteVer,
+            remoteDevice: st.remoteDevice,
+            lastResult: st.lastResult,
+            lastError: st.lastError || '',
+            syncedAt: st.syncedAt ? new Date(st.syncedAt).toISOString() : '',
+            cookieCount: st.cookieCount,
+            headerCount: st.headerCount,
+            headers: st.headers || {},
+            events: (st.events || []).slice(0, 5),
+          };
+        }),
+      };
+    }
+
+    case 'apply_template': {
+      const origin = String(args.origin || '').trim();
+      if (!/^https?:\/\/[^/]+$/.test(origin)) {
+        return { applied: false, errors: ['origin 必须是 http(s)://host 形式'] };
+      }
+      let base = args.rule;
+      let source = 'inline';
+      if (!base) {
+        const t = db.templates[origin];
+        if (t) {
+          base = t.rule;
+          source = 'template';
+        } else if (BUILTIN[origin]) {
+          base = BUILTIN[origin].rule;
+          source = 'builtin';
+        } else {
+          base = genericTemplate();
+          source = 'generic';
+        }
+      }
+      const full = withDefaults(base);
+      // withDefaults 会把 enabled 强制为 true（模板的语义是「导进去就用」），
+      // 但这里显式关掉时规则也不该点亮，否则下次浏览器启动会被 boot() 自动挂上
+      const enable = args.enable !== false;
+      if (!enable) full.enabled = false;
+      const v = validate(origin, full);
+      if (v.errors.length) return { applied: false, source, errors: v.errors, warnings: v.warnings };
+
+      const r = await hostRequest('rule.apply', { origin, rule: full, enable }, 50000);
+      if (!r.ok) return { applied: false, source, error: r.error, warnings: v.warnings };
+      return {
+        applied: true,
+        source,
+        origin,
+        enabled: enable,
+        warnings: v.warnings,
+        rule: r.result.rule,
+        stat: r.result.stat,
+      };
+    }
+
+    case 'sync_now': {
+      const origin = String(args.origin || '').trim();
+      if (!origin) return { ok: false, error: '需要 origin' };
+      const r = await hostRequest(
+        'sync.now',
+        { origin, direction: args.direction || 'both' },
+        50000
+      );
+      if (!r.ok) return { ok: false, error: r.error };
+      return { ok: true, result: r.result.result, stat: r.result.stat };
+    }
+
+    case 'diagnose': {
+      const r = await hostRequest('status.get');
+      if (!r.ok) return { connected: false, error: r.error };
+      let status = r.result;
+      if (args.origin) {
+        const origin = String(args.origin);
+        status = {
+          ...status,
+          rules: status.rules.filter((x) => x.origin === origin),
+          stats: { [origin]: status.stats[origin] || {} },
+        };
+      }
+      const findings = analyze(status);
+      return {
+        connected: true,
+        summary: findings.length
+          ? `${findings.filter((f) => f.level === 'error').length} 个错误、` +
+            `${findings.filter((f) => f.level === 'warn').length} 个警告`
+          : '没发现明显问题',
+        findings,
+      };
+    }
+
     default:
       throw new Error(`未知工具：${name}`);
   }
@@ -516,9 +790,11 @@ function replyError(id, code, message) {
   send({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
+let busy = 0; // 正在执行的工具数，stdin 关闭后据此等待收尾
+
 const rl = createInterface({ input: process.stdin });
 
-rl.on('line', (line) => {
+rl.on('line', async (line) => {
   const text = line.trim();
   if (!text) return;
 
@@ -543,7 +819,7 @@ rl.on('line', (line) => {
         reply(id, {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'cookiesync', version: '0.0.1' },
+          serverInfo: { name: 'cookiesync', version: '0.0.3' },
         });
         break;
 
@@ -558,8 +834,9 @@ rl.on('line', (line) => {
       case 'tools/call': {
         const name = params?.name;
         const args = params?.arguments || {};
+        busy += 1; // stdin 关闭时等这些跑完再退出，别把正在执行的工具切断
         try {
-          const result = handle(name, args);
+          const result = await handle(name, args);
           reply(id, {
             content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
             isError: false,
@@ -569,6 +846,8 @@ rl.on('line', (line) => {
             content: [{ type: 'text', text: `工具执行失败:${String(e)}` }],
             isError: true,
           });
+        } finally {
+          busy -= 1;
         }
         break;
       }
@@ -581,4 +860,11 @@ rl.on('line', (line) => {
   }
 });
 
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', async () => {
+  // 一次性调用（把请求 pipe 进来）时 stdin 会立刻关闭；等工具收尾，别丢结果
+  const started = Date.now();
+  while (busy > 0 && Date.now() - started < 60000) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  process.exit(0);
+});

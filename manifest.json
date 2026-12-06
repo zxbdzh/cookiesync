@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "登录态同步",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "按站点手动开启的 cookie + header 同步。默认不同步任何网站。",
   "minimum_chrome_version": "111",
   "permissions": [
@@ -11,7 +11,8 @@
     "scripting",
     "activeTab",
     "tabs",
-    "alarms"
+    "alarms",
+    "nativeMessaging"
   ],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "src/background.js", "type": "module" },
