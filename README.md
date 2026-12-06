@@ -247,6 +247,22 @@ claude mcp add --scope user cookiesync -- node <项目绝对路径>/mcp/server.m
 也可以直接看文件：浏览器开着时 `%USERPROFILE%\.cookiesync\host.json` 存在；
 关掉浏览器它会消失（本地桥跟着浏览器走）。
 
+### 5. 把这段话发给 AI
+
+装好后把下面整段复制给 Agent（Claude Code、Codex 都行），之后就能直接说人话了：
+
+```text
+我装了 cookiesync 扩展，它已通过本地桥接上你这边的 MCP 工具，用途是跨设备同步指定网站的登录态（cookie + 请求头）。
+请按这个顺序工作：
+1. 先调 runtime_status，看每个站点的实时同步状态和最近事件
+2. 要新增站点时：先 schema 看清字段，再 suggest <origin> 拿推荐配置，最后 apply_template 直接写进扩展
+3. 配完调 diagnose 确认没有配置问题；需要立即生效就 sync_now
+4. 凭证只会以指纹形式返回，不要试图读取或索要明文
+如果报「还没连上浏览器」，先确认扩展在 chrome://extensions 里重新加载过、浏览器开着，再重试。
+```
+
+之后可以直接说「帮我把 xxx.com 的登录态同步起来」「看看怎么没同步」。
+
 ### 能做什么
 
 | 你说 | Agent 做什么 |
