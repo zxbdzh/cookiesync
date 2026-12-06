@@ -249,6 +249,10 @@ claude mcp add --scope user cookiesync -- node <项目绝对路径>/mcp/server.m
 
 ### 5. 把这段话发给 AI
 
+前提：这个客户端已经按第 3 步配好 cookiesync MCP，`runtime_status` 这些工具能在它的工具表里看到。
+没配的话 AI 会反问你要「桥接端口」和「启动命令」——端口不用给，扩展界面里也没有这个信息；
+桥接是 stdio 命令，端口由 MCP server 自己从 `~/.cookiesync/host.json` 读。
+
 装好后把下面整段复制给 Agent（Claude Code、Codex 都行），之后就能直接说人话了：
 
 ```text
