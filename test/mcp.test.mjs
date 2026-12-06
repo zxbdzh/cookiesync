@@ -127,6 +127,22 @@ await ok('suggest 对未知站点返回通用模板', async () => {
   if (!s.rule.syncCookies) throw new Error('通用模板缺 syncCookies');
 });
 
+await ok('通用模板默认开启 localStorage 自动发现', async () => {
+  const s = await callTool('suggest', { origin: 'https://nothing.example' });
+  if (s.rule.autoDetectStorage !== true) throw new Error('autoDetectStorage 默认值应为 true');
+  if (!Array.isArray(s.rule.storageKeys) || s.rule.storageKeys.length) {
+    throw new Error('storageKeys 应默认空数组');
+  }
+});
+
+await ok('validate_rule 拦住非布尔的 autoDetectStorage', async () => {
+  const r = await callTool('validate_rule', {
+    origin: 'https://z.example',
+    rule: { autoDetectStorage: 'yes' },
+  });
+  if (!r.errors.some((e) => e.includes('autoDetectStorage'))) throw new Error('没报错');
+});
+
 await ok('save_template 写入并补默认值', async () => {
   const r = await callTool('save_template', {
     origin: 'https://demo.example',

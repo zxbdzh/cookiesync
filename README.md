@@ -175,12 +175,15 @@ WebDAV 往返、规则 CRUD、状态上限、同名 cookie 去重、内置预设
 （CheapRouter 这类 SPA）。光注入 header 不够：新设备 localStorage 为空，
 前端路由守卫在发请求之前就跳登录页，注入根本没有对象。
 
-在规则里配 `storageKeys`（如 `["auth_token","auth_user","refresh_token","token_expires_at"]`）后：
+默认**自动发现**，不需要为每个站点手工挖 key：页面脚本枚举该站点的 localStorage，
+按 key 名（含 `token` / `auth` / `session` / `login` / `jwt` / `userinfo` 等）
+或值形如 JWT 识别登录相关项，发现后自动纳入同步并记一条事件。
 
-1. **捕获**：页面脚本读取这些 key 的值，随快照一起上传
+1. **捕获**：页面脚本读取命中的 key，随快照一起上传
 2. **注入**：拉取云端后，页面脚本把值写回本机 localStorage 并刷新；页面重走路由守卫，读到登录态就进去了
 
-留空表示完全不碰 localStorage。只同步显式列出的 key，其他数据不动。
+自动发现漏掉时，在规则里加 `storageKeys`（如 `["my_custom_key"]`）做显式补充；
+把 `autoDetectStorage` 关掉则只同步显式列出的 key。只碰已启用的站点，其他数据不动。
 
 ## 安全边界
 

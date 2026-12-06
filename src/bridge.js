@@ -38,19 +38,46 @@
   let watchLoaded = false;
   let enabled = false;
   let storageKeys = [];
+  let autoStorage = false;
+
+  // 和 header 自动发现同一思路：不认识站点，就按名字和值的形状判断。
+  // 不收裸 user，避免 userTheme / userPrefs 这类无关项被误同步。
+  const AUTH_KEY_RE = /token|auth|session|login|jwt|credential|expire|userinfo|user_info|currentuser/i;
+  const JWT_RE = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/;
+
+  function looksLikeAuth(k, v) {
+    if (!v || v.length > 64 * 1024) return false;
+    if (AUTH_KEY_RE.test(k)) return true;
+    return JWT_RE.test(v);
+  }
 
   /**
-   * 读规则里配置的 localStorage key 报给 background。
-   * 只读显式配置过的 key；没配的站点一个都不碰。
+   * 读规则里配置的 key + 自动发现的登录相关项，报给 background。
+   * 只上报不写入；要不要纳入同步由 background 按 autoDetectStorage 决定。
    */
   async function readStorageAndReport() {
-    if (!storageKeys.length) return;
+    if (!storageKeys.length && !autoStorage) return;
     const out = {};
     for (const k of storageKeys) {
       try {
         const v = localStorage.getItem(k);
         if (v) out[k] = v;
       } catch (_) {}
+    }
+    if (autoStorage) {
+      // 上限防止某站 localStorage 里有几十个疑似登录项，把快照撑爆
+      let discovered = 0;
+      for (let i = 0; i < localStorage.length && discovered < 16; i += 1) {
+        const k = localStorage.key(i);
+        if (!k || k in out) continue;
+        try {
+          const v = localStorage.getItem(k);
+          if (looksLikeAuth(k, v)) {
+            out[k] = v;
+            discovered += 1;
+          }
+        } catch (_) {}
+      }
     }
     if (Object.keys(out).length) await call('storage-snapshot', { origin, storage: out });
   }
@@ -61,6 +88,7 @@
       watchLoaded = true;
       enabled = !!(r.names && r.names.length) || !!r.autoDetect || r.enabled === true;
       storageKeys = Array.isArray(r.storageKeys) ? r.storageKeys : [];
+      autoStorage = r.autoDetectStorage !== false;
       try {
         document.documentElement.setAttribute('data-cs-keys', storageKeys.join(','));
       } catch (_) {}
@@ -109,7 +137,8 @@
     if (msg && msg.type === 'apply-storage' && msg.storage) {
       let wrote = false;
       for (const [k, v] of Object.entries(msg.storage)) {
-        if (!storageKeys.includes(k)) continue;
+        // 自动发现开着时，云端多出来的 key 也可以写，避免本机规则还没同步到就漏写
+        if (!storageKeys.includes(k) && !autoStorage) continue;
         try {
           if (localStorage.getItem(k) !== v) {
             localStorage.setItem(k, v);

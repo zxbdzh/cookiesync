@@ -37,6 +37,7 @@ const APPLY_FIELDS = [
   'healthCheck',
   'autoClearDead',
   'reloadAfterApply',
+  'autoDetectStorage',
   'storageKeys',
 ];
 

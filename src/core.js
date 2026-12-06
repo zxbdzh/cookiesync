@@ -64,11 +64,13 @@ export const DEF_RULE = {
   reloadAfterApply: false,
 
   /**
-   * SPA 把登录态存在 localStorage 时，列出要同步的 key（如 ["auth_token","auth_user"]）。
-   * 空数组 = 完全不碰 localStorage。DNR 只能改请求头，改不了页面自己的存储：
-   * 新设备打开时 localStorage 为空，路由守卫在发请求前就跳登录页，注入没有对象。
-   * 配了这里，页面脚本会把云端值写回本机，刷新后页面就能自己进。
+   * SPA 把登录态存在 localStorage 时，自动发现要同步的 key。
+   * 页面脚本枚举 localStorage，按 key 名（token/auth/session/user/login）
+   * 或值形如 JWT 自动识别登录相关项，不需要人工挖每个站点的 key。
+   * 只对已启用的站点生效；关掉后只同步 storageKeys 里显式列出的项。
    */
+  autoDetectStorage: true,
+  /** 手工补充的 key（自动发现漏掉时用） */
   storageKeys: [],
 
   createdAt: 0,

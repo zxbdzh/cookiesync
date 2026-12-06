@@ -108,10 +108,15 @@ const FIELDS = {
     def: false,
     desc: '应用云端凭证后自动刷新页面。SPA 把凭证读进内存，不刷新不生效时打开',
   },
+  autoDetectStorage: {
+    type: 'boolean',
+    def: true,
+    desc: '自动发现 localStorage 里的登录项：页面按 key 名（token/auth/session/login…）和值的形状（JWT）识别，发现后自动纳入同步，不需要逐个站点配 key',
+  },
   storageKeys: {
     type: 'string[]',
     def: [],
-    desc: '站点把登录态存在 localStorage 时，要同步的 key 名（如 auth_token / refresh_token）。空数组表示完全不碰 localStorage',
+    desc: '手工补充或指定 localStorage key（自动发现漏掉时用）。自动发现开着时，发现到的 key 也会追加到这里',
   },
 };
 
@@ -130,6 +135,7 @@ const ALLOWED = new Set([
   'healthCheck',
   'autoClearDead',
   'reloadAfterApply',
+  'autoDetectStorage',
   'storageKeys',
 ]);
 
@@ -176,6 +182,9 @@ function validate(origin, rule) {
   }
   if (rule.storageKeys && !Array.isArray(rule.storageKeys)) {
     errors.push('storageKeys 必须是字符串数组');
+  }
+  if (rule.autoDetectStorage !== undefined && typeof rule.autoDetectStorage !== 'boolean') {
+    errors.push('autoDetectStorage 必须是布尔值');
   }
   if (rule.healthCheck) {
     const hc = rule.healthCheck;
@@ -494,7 +503,7 @@ const BUILTIN = {
   'https://cheaprouter.cc': {
     label: 'CheapRouter',
     note:
-      '登录态全在 localStorage（auth_token / auth_user / refresh_token / token_expires_at），API 用 Authorization 头鉴权。两个都要同步：只注入 header 的话新设备页面照样跳登录页',
+      '登录态全在 localStorage，API 用 Authorization 头鉴权。两个都要同步：只注入 header 的话新设备页面照样跳登录页。localStorage 默认自动发现，这里列出的 key 只是保底',
     rule: {
       enabled: true,
       syncCookies: false,
@@ -505,6 +514,7 @@ const BUILTIN = {
       authFailStatus: [401, 403],
       autoHeal: true,
       reloadAfterApply: true,
+      autoDetectStorage: true,
       storageKeys: ['auth_token', 'auth_user', 'refresh_token', 'token_expires_at'],
     },
   },
@@ -525,6 +535,7 @@ function genericTemplate() {
     healthCheck: { url: '', headerName: '', jsonPath: '', equals: null },
     autoClearDead: false,
     reloadAfterApply: false,
+    autoDetectStorage: true,
     storageKeys: [],
   };
 }
@@ -548,6 +559,7 @@ function summarize(rule) {
   }
   if (rule.cookieDedup === 'jwt-newest') parts.push('多份 cookie 取最新 JWT');
   if (rule.storageKeys?.length) parts.push(`localStorage: ${rule.storageKeys.join(',')}`);
+  else if (rule.autoDetectStorage !== false) parts.push('localStorage: 自动发现');
   if (rule.healthCheck?.url) parts.push('有探针');
   if (rule.autoClearDead) parts.push('自动清死凭证');
   return parts.join(' · ');

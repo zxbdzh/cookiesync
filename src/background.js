@@ -793,15 +793,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
 
         case 'storage-snapshot': {
-          // 页面脚本把配置过的 localStorage key 报上来；没配 key 的站点忽略
+          // 页面脚本把配置过的 key + 自动发现的登录相关项报上来
           const origin = msg.origin;
           const rule = await getRule(origin);
           if (!rule || !rule.enabled) {
             sendResponse({ ignored: true });
             break;
           }
-          const keys = Array.isArray(rule.storageKeys) ? rule.storageKeys : [];
-          if (!keys.length) {
+          const configured = Array.isArray(rule.storageKeys) ? rule.storageKeys : [];
+          const incoming =
+            msg.storage && typeof msg.storage === 'object' ? msg.storage : {};
+          const keys = new Set(configured);
+          // 自动发现：像 autoDetectHeaders 一样，把新 key 纳入规则并记事件
+          if (rule.autoDetectStorage !== false) {
+            const discovered = Object.keys(incoming).filter((k) => !keys.has(k));
+            if (discovered.length) {
+              for (const k of discovered) keys.add(k);
+              await putRule(origin, { storageKeys: [...keys] });
+              await addEvent(origin, `自动发现 localStorage：${discovered.join(', ')}`);
+            }
+          }
+          if (!keys.size) {
             sendResponse({ ignored: true });
             break;
           }
@@ -809,9 +821,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const cur = { ...(stat.storage || {}) };
           let changed = false;
           for (const k of keys) {
-            const v = msg.storage && typeof msg.storage[k] === 'string' ? msg.storage[k] : '';
+            const v = incoming[k];
             // 值变了才写，避免每次上报都刷一次 storage
-            if (v && cur[k] !== v) {
+            if (typeof v === 'string' && v && cur[k] !== v) {
               cur[k] = v.slice(0, 64 * 1024);
               changed = true;
             }
@@ -821,7 +833,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               storage: cur,
               storageCount: Object.keys(cur).length,
             });
-            await addEvent(origin, `捕获 localStorage：${Object.keys(cur).join(', ')}`);
           }
           sendResponse({ ok: true, count: Object.keys(cur).length });
           break;
@@ -831,7 +842,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           // bridge 问「这个站点要盯哪些 header、按什么标准判失效」
           const rule = await getRule(msg.origin);
           if (!rule || !rule.enabled) {
-            sendResponse({ names: [], autoDetect: false, enabled: false });
+            sendResponse({ names: [], autoDetect: false, enabled: false, storageKeys: [], autoDetectStorage: false });
             break;
           }
           sendResponse({
@@ -843,6 +854,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             failCodes: rule.authFailCodes || [],
             failStatus: rule.authFailStatus || [401, 403],
             storageKeys: rule.storageKeys || [],
+            // 自动发现开关也下发，页面脚本据此决定要不要枚举 localStorage
+            autoDetectStorage: rule.autoDetectStorage !== false,
           });
           break;
         }
