@@ -19,7 +19,25 @@
 
 ## 安装
 
-`chrome://extensions` → 开发者模式 → 加载已解压的扩展程序 → 选这个目录。
+需要：Windows 10/11、Chrome / Edge / ego lite（Chromium 111 及以上）。
+接 Agent 的那部分另外需要 Node.js 18+。
+
+### 1. 加载扩展
+
+`chrome://extensions` → 打开「开发者模式」→「加载已解压的扩展程序」→ 选这个目录。
+
+顺手记下卡片上的扩展 ID（一串小写字母），接 Agent 时会用到。同一个目录加载出来的 ID 是固定的，
+把目录挪走会变。
+
+### 2. 填通道和口令
+
+点扩展图标 → 右下角「设置」，按下文「配置」填好，点「测试通道」看到「通道正常」。
+
+### 3. 跑通第一个站点
+
+打开一个已经登录的网站 → 点扩展图标 →「开始同步」。面板上应该能看到采集到的 cookie 和 header。
+
+三条都过了，扩展本身就算装好了。下面「接 Agent」是可选的。
 
 ## 配置（只需要一次）
 
@@ -181,15 +199,71 @@ node test/mcp.test.mjs    # 19 项：MCP 握手、九个工具、校验、导入
 node test/host.test.mjs   # 4 项：本地桥的转发、令牌校验、扩展离线报错
 ```
 
-## 让 Agent 帮你配
+## 接 Agent（可选）
 
-仓库里带了一个 MCP server（`mcp/server.mjs`，零依赖）。
+仓库里带了一个 MCP server（`mcp/server.mjs`，零依赖）。不接也能用，只是配置规则要靠手工粘贴。
 
-默认模式下 agent 管模板库，生成规则后给你一段 JSON，你粘回扩展。
-装一次本地桥（`node mcp/install-host.mjs`）之后，agent 可以直接读扩展的实时状态、
-把规则写进去、触发同步，不用再来回粘贴。
+装好之后，Agent 能读扩展的实时状态、把规则直接写进去、触发同步。
 
-配置方法、安装步骤和工具清单见 [mcp/README.md](mcp/README.md)。
+### 1. 装本地桥
+
+在项目目录里跑：
+
+```bash
+node mcp/install-host.mjs
+```
+
+默认用本机开发目录的扩展 ID。如果 `chrome://extensions` 里看到的不是那个 ID：
+
+```bash
+node mcp/install-host.mjs --ext-id=<实际扩展 ID>
+```
+
+脚本会生成 `%USERPROFILE%\.cookiesync\host.bat`，并在 Chrome 和 Edge 的 HKCU 注册表登记
+（不需要管理员权限）。卸载用 `--uninstall`。
+
+### 2. 重载扩展
+
+`chrome://extensions` → 对本扩展点「重新加载」。
+
+`nativeMessaging` 权限是 0.0.3 才加的，旧版本加载的扩展不会连本地桥，必须重载一次。
+
+### 3. 配置 MCP 客户端
+
+**Claude Code**：
+
+```bash
+claude mcp add --scope user cookiesync -- node <项目绝对路径>/mcp/server.mjs
+```
+
+**Codex / DSH**：配置文件里加同样的 `command` / `args`，见 [mcp/README.md](mcp/README.md)。
+
+装完重启客户端。
+
+### 4. 验证
+
+重启后说一句「看一下 cookiesync 状态」。能返回设备名和站点列表就通了。
+
+也可以直接看文件：浏览器开着时 `%USERPROFILE%\.cookiesync\host.json` 存在；
+关掉浏览器它会消失（本地桥跟着浏览器走）。
+
+### 能做什么
+
+| 你说 | Agent 做什么 |
+|---|---|
+| 「看一下同步得怎么样」 | 读实时状态，列出每个站点的版本、最近结果 |
+| 「帮我配一下 xxx.com」 | 写规则并启用，不用你粘 JSON |
+| 「怎么没同步」 | 诊断：通道缺失、规则空转、凭证失效、太久没同步 |
+| 「现在同步一次」 | 立刻上传或拉取 |
+
+### 排错
+
+| 现象 | 原因 |
+|---|---|
+| 工具报「还没连上浏览器」 | host 没装、扩展没重载，或浏览器没开 |
+| 改了 node 版本后连不上 | `host.bat` 里写的是装的时候的 node 路径，重跑 `install-host.mjs` |
+| 多个浏览器同时开，只连到一个 | 连接文件只有一个，后启动的会覆盖前面的 |
+| `--ext-id` 对不上 | 把扩展目录挪过位置，ID 会变，去 `chrome://extensions` 重新看 |
 
 一句话概括分工：
 
