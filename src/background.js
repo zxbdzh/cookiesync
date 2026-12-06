@@ -182,7 +182,9 @@ async function buildSnapshot(origin, rule, stat, cfg, device) {
   const cookies = rule.syncCookies ? await collectCookies(origin, rule) : [];
   const headers = rule.syncHeaders ? await collectHeaders(origin, rule, stat) : {};
   const ver = Math.max(Date.now(), Number(stat.remoteVer || 0) + 1, Number(stat.localVer || 0) + 1);
-  return { v: 1, origin, device, ts: Date.now(), ver, cookies, headers };
+  // 快照带上规则本身：换设备后点一次「开始同步」就能把策略和凭证一起取回，
+  // 不用再手工导入模板。规则里只有配置，没有密钥。
+  return { v: 1, origin, device, ts: Date.now(), ver, cookies, headers, rule: rule || null };
 }
 
 /* ============================================================
@@ -496,6 +498,22 @@ async function syncNow(origin, direction = 'both', force = false) {
  * ========================================================== */
 
 async function enableSite(origin) {
+  // 新设备第一次开这个站点：本地没有规则时先从云端取一次。
+  // 云端快照带着规则，这样换设备只需要「装扩展 → 填通道口令 → 点开始同步」。
+  if (!(await getRule(origin))) {
+    const cfg = await loadCfg();
+    let remote = null;
+    try {
+      remote = await pullSnapshot(cfg, origin);
+    } catch (e) {
+      // 通道没配、口令不一致都会走到这里；记下来，用户能在事件里看到原因
+      await addEvent(origin, `云端配置读取失败：${String(e).slice(0, 80)}`);
+    }
+    if (remote && remote.rule) {
+      await putRule(origin, { ...remote.rule, enabled: true });
+      await addEvent(origin, '从云端导入站点规则');
+    }
+  }
   const rule = (await getRule(origin)) || (await putRule(origin, { enabled: true }));
   await putRule(origin, { enabled: true });
   await registerScripts(origin);
