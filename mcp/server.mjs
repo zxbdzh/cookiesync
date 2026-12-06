@@ -108,6 +108,11 @@ const FIELDS = {
     def: false,
     desc: '应用云端凭证后自动刷新页面。SPA 把凭证读进内存，不刷新不生效时打开',
   },
+  storageKeys: {
+    type: 'string[]',
+    def: [],
+    desc: '站点把登录态存在 localStorage 时，要同步的 key 名（如 auth_token / refresh_token）。空数组表示完全不碰 localStorage',
+  },
 };
 
 const ALLOWED = new Set([
@@ -125,6 +130,7 @@ const ALLOWED = new Set([
   'healthCheck',
   'autoClearDead',
   'reloadAfterApply',
+  'storageKeys',
 ]);
 
 /* ============================================================
@@ -167,6 +173,9 @@ function validate(origin, rule) {
   }
   if (rule.authFailCodes && !Array.isArray(rule.authFailCodes)) {
     errors.push('authFailCodes 必须是数字数组');
+  }
+  if (rule.storageKeys && !Array.isArray(rule.storageKeys)) {
+    errors.push('storageKeys 必须是字符串数组');
   }
   if (rule.healthCheck) {
     const hc = rule.healthCheck;
@@ -482,6 +491,23 @@ const BUILTIN = {
       autoHeal: true,
     },
   },
+  'https://cheaprouter.cc': {
+    label: 'CheapRouter',
+    note:
+      '登录态全在 localStorage（auth_token / auth_user / refresh_token / token_expires_at），API 用 Authorization 头鉴权。两个都要同步：只注入 header 的话新设备页面照样跳登录页',
+    rule: {
+      enabled: true,
+      syncCookies: false,
+      cookieNames: [],
+      syncHeaders: true,
+      headerNames: ['authorization'],
+      autoDetectHeaders: true,
+      authFailStatus: [401, 403],
+      autoHeal: true,
+      reloadAfterApply: true,
+      storageKeys: ['auth_token', 'auth_user', 'refresh_token', 'token_expires_at'],
+    },
+  },
 };
 
 function genericTemplate() {
@@ -499,6 +525,7 @@ function genericTemplate() {
     healthCheck: { url: '', headerName: '', jsonPath: '', equals: null },
     autoClearDead: false,
     reloadAfterApply: false,
+    storageKeys: [],
   };
 }
 
@@ -520,6 +547,7 @@ function summarize(rule) {
     parts.push(`header: ${rule.headerNames?.length ? rule.headerNames.join(',') : '自动发现'}`);
   }
   if (rule.cookieDedup === 'jwt-newest') parts.push('多份 cookie 取最新 JWT');
+  if (rule.storageKeys?.length) parts.push(`localStorage: ${rule.storageKeys.join(',')}`);
   if (rule.healthCheck?.url) parts.push('有探针');
   if (rule.autoClearDead) parts.push('自动清死凭证');
   return parts.join(' · ');
@@ -686,7 +714,9 @@ async function handle(name, args) {
             syncedAt: st.syncedAt ? new Date(st.syncedAt).toISOString() : '',
             cookieCount: st.cookieCount,
             headerCount: st.headerCount,
+            storageCount: st.storageCount,
             headers: st.headers || {},
+            storage: st.storage || {},
             events: (st.events || []).slice(0, 5),
           };
         }),

@@ -37,6 +37,7 @@ const APPLY_FIELDS = [
   'healthCheck',
   'autoClearDead',
   'reloadAfterApply',
+  'storageKeys',
 ];
 
 let port = null;
@@ -110,9 +111,13 @@ async function route(method, p) {
           lastError: st.lastError,
           cookieCount: st.cookieCount,
           headerCount: st.headerCount,
+          storageCount: st.storageCount,
           // 状态里带着真实凭证，给 Agent 看的只能是指纹
           headers: Object.fromEntries(
             Object.entries(st.headers || {}).map(([k, v]) => [k, fingerprint(v)])
+          ),
+          storage: Object.fromEntries(
+            Object.entries(st.storage || {}).map(([k, v]) => [k, fingerprint(v)])
           ),
           events: (st.events || []).slice(0, 10),
         };

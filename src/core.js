@@ -63,6 +63,14 @@ export const DEF_RULE = {
   /** 应用云端凭证后自动刷新页面 */
   reloadAfterApply: false,
 
+  /**
+   * SPA 把登录态存在 localStorage 时，列出要同步的 key（如 ["auth_token","auth_user"]）。
+   * 空数组 = 完全不碰 localStorage。DNR 只能改请求头，改不了页面自己的存储：
+   * 新设备打开时 localStorage 为空，路由守卫在发请求前就跳登录页，注入没有对象。
+   * 配了这里，页面脚本会把云端值写回本机，刷新后页面就能自己进。
+   */
+  storageKeys: [],
+
   createdAt: 0,
   updatedAt: 0,
   lastSyncAt: 0,

@@ -16,6 +16,11 @@
   const P = '__CS__';
   const origin = location.origin;
 
+  // 调试标记：页面世界能读，用来确认注入和规则下发是否正常
+  try {
+    document.documentElement.setAttribute('data-cs-bridge', '1');
+  } catch (_) {}
+
   const toMain = (type, data) => {
     try {
       window.postMessage(Object.assign({ [P]: 1, from: 'cs-bridge', type }, data || {}), '*');
@@ -32,12 +37,33 @@
 
   let watchLoaded = false;
   let enabled = false;
+  let storageKeys = [];
+
+  /**
+   * 读规则里配置的 localStorage key 报给 background。
+   * 只读显式配置过的 key；没配的站点一个都不碰。
+   */
+  async function readStorageAndReport() {
+    if (!storageKeys.length) return;
+    const out = {};
+    for (const k of storageKeys) {
+      try {
+        const v = localStorage.getItem(k);
+        if (v) out[k] = v;
+      } catch (_) {}
+    }
+    if (Object.keys(out).length) await call('storage-snapshot', { origin, storage: out });
+  }
 
   async function loadWatch() {
     const r = await call('watch-list', { origin });
     if (r && !r.error) {
       watchLoaded = true;
       enabled = !!(r.names && r.names.length) || !!r.autoDetect || r.enabled === true;
+      storageKeys = Array.isArray(r.storageKeys) ? r.storageKeys : [];
+      try {
+        document.documentElement.setAttribute('data-cs-keys', storageKeys.join(','));
+      } catch (_) {}
       toMain('watch', {
         names: r.names || [],
         candidates: r.candidates || [],
@@ -53,6 +79,7 @@
       if (/^\/login(\/|$)/i.test(location.pathname)) {
         await call('suspend-headers', { origin });
       }
+      readStorageAndReport();
     }
   }
 
@@ -78,6 +105,20 @@
     if (msg && msg.type === 'apply-headers') {
       toMain('apply-headers', { headers: msg.headers || {} });
     }
+    // 云端 localStorage 只能由页面自己写：写进去后刷新，页面重走路由守卫
+    if (msg && msg.type === 'apply-storage' && msg.storage) {
+      let wrote = false;
+      for (const [k, v] of Object.entries(msg.storage)) {
+        if (!storageKeys.includes(k)) continue;
+        try {
+          if (localStorage.getItem(k) !== v) {
+            localStorage.setItem(k, v);
+            wrote = true;
+          }
+        } catch (_) {}
+      }
+      if (wrote && msg.reload) setTimeout(() => location.reload(), 50);
+    }
   });
 
   // 首次进入时问一次名单；页面世界已经 ready 过就主动补发一次
@@ -95,6 +136,7 @@
    */
   setInterval(() => {
     if (!enabled) return;
+    readStorageAndReport();
     call('sync-now', { origin, direction: 'pull' });
   }, 15000);
 })();

@@ -178,13 +178,26 @@ async function collectHeaders(origin, rule, stat) {
   return out;
 }
 
+/** 只取规则里显式列出的 localStorage key，未配置时一个都不碰 */
+function collectStorage(rule, stat) {
+  const keys = Array.isArray(rule.storageKeys) ? rule.storageKeys : [];
+  if (!keys.length) return {};
+  const src = stat.storage || {};
+  const out = {};
+  for (const k of keys) {
+    if (typeof src[k] === 'string' && src[k]) out[k] = src[k];
+  }
+  return out;
+}
+
 async function buildSnapshot(origin, rule, stat, cfg, device) {
   const cookies = rule.syncCookies ? await collectCookies(origin, rule) : [];
   const headers = rule.syncHeaders ? await collectHeaders(origin, rule, stat) : {};
+  const storage = collectStorage(rule, stat);
   const ver = Math.max(Date.now(), Number(stat.remoteVer || 0) + 1, Number(stat.localVer || 0) + 1);
   // 快照带上规则本身：换设备后点一次「开始同步」就能把策略和凭证一起取回，
   // 不用再手工导入模板。规则里只有配置，没有密钥。
-  return { v: 1, origin, device, ts: Date.now(), ver, cookies, headers, rule: rule || null };
+  return { v: 1, origin, device, ts: Date.now(), ver, cookies, headers, storage, rule: rule || null };
 }
 
 /* ============================================================
@@ -255,7 +268,20 @@ function isNewerLocal(local, remote) {
   return false;
 }
 
-async function applyCookies(cookies, origin) {
+/**
+ * 写入云端 cookie。
+ * 覆盖策略（实测抖音踩过的坑）：
+ *   - 本机从未同步过，或云端版本比本机记录新 → 远程优先，直接覆盖。
+ *     否则站点自己生成的匿名 cookie（ttwid、csrf 之类）过期时间更晚，
+ *     会被误判成「本机更新」，登录关键项反而写不进去，越同步越少。
+ *   - 只有本机用户刚写入的 cookie（60 秒内）才保留本机值，避免顶掉刚登录的新会话。
+ *   - force（「用云端覆盖」按钮）一律远程优先。
+ */
+const FRESH_WRITE_MS = 60000;
+
+async function applyCookies(cookies, origin, opts = {}) {
+  const { force = false, remoteVer = 0, localVer = 0 } = opts;
+  const remoteWins = force || !localVer || remoteVer > localVer;
   let n = 0;
   applyingCookies += 1;
   try {
@@ -275,9 +301,14 @@ async function applyCookies(cookies, origin) {
       if (raw.startsWith('.')) detail.domain = raw;
       if (c.expirationDate) detail.expirationDate = c.expirationDate;
       try {
-        // 刚在本机登录拿到的凭证通常比云端新，写回旧值等于把登录态顶掉。
         const existing = await chrome.cookies.get({ url: detail.url, name: c.name });
-        if (existing && existing.value !== c.value && isNewerLocal(existing, c)) continue;
+        if (existing && existing.value !== c.value) {
+          // 本机刚写入的凭证（用户刚登录）不顶掉，无论版本
+          const fresh = Date.now() - (localCookieWrites.get(host) || 0) < FRESH_WRITE_MS;
+          if (fresh) continue;
+          // 版本相同才比新旧；云端版本领先时远程优先
+          if (!remoteWins && isNewerLocal(existing, c)) continue;
+        }
         if (await chrome.cookies.set(detail)) n += 1;
       } catch (e) {
         log('写 cookie 失败', c.name, String(e));
@@ -308,6 +339,31 @@ async function broadcast(origin, headers) {
   return n;
 }
 
+/**
+ * 把云端 localStorage 写给页面脚本。
+ * 必须由页面自己写：扩展的隔离世界和 background 都碰不到页面的 localStorage。
+ * reload=true 让页面重新走一遍路由守卫，读到刚写进去的登录态。
+ */
+async function broadcastStorage(origin, storage, reload) {
+  const keys = Object.keys(storage || {});
+  if (!keys.length) return 0;
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({ url: [`${origin}/*`] });
+  } catch {
+    return 0;
+  }
+  let n = 0;
+  for (const t of tabs) {
+    if (!t.id) continue;
+    try {
+      await chrome.tabs.sendMessage(t.id, { type: 'apply-storage', storage, reload: !!reload });
+      n += 1;
+    } catch {}
+  }
+  return n;
+}
+
 /* ============================================================
  * 同步
  * ========================================================== */
@@ -324,7 +380,11 @@ async function doPush(origin) {
   const snap = await buildSnapshot(origin, rule, stat, cfg, device);
 
   // 空数据保护：一次失败的采集不能把云端的好数据冲掉
-  if (!snap.cookies.length && !Object.keys(snap.headers).length) {
+  if (
+    !snap.cookies.length &&
+    !Object.keys(snap.headers).length &&
+    !Object.keys(snap.storage || {}).length
+  ) {
     await putStat(origin, { lastResult: 'idle', lastError: '本地没有可同步的内容' });
     return { skipped: 'empty' };
   }
@@ -338,10 +398,14 @@ async function doPush(origin) {
     lastError: '',
     cookieCount: snap.cookies.length,
     headerCount: Object.keys(snap.headers).length,
+    storageCount: Object.keys(snap.storage || {}).length,
   });
+  const storageCount = Object.keys(snap.storage || {}).length;
   await addEvent(
     origin,
-    `上传 ${snap.cookies.length} cookie / ${Object.keys(snap.headers).length} header`
+    `上传 ${snap.cookies.length} cookie / ${Object.keys(snap.headers).length} header${
+      storageCount ? ` / ${storageCount} storage` : ''
+    }`
   );
   return { ok: true, ver: snap.ver, r };
 }
@@ -362,8 +426,26 @@ async function doPull(origin, { force = false, reload = false } = {}) {
     return { inSync: true };
   }
 
-  const nc = await applyCookies(remote.cookies, origin);
+  const nc = await applyCookies(remote.cookies, origin, {
+    force,
+    remoteVer: rv,
+    localVer: before,
+  });
   const nh = rule.syncHeaders ? await applyHeaders(origin, remote.headers) : 0;
+
+  // localStorage 只能由页面脚本写；页面脚本收到后自己刷新一次
+  let ns = 0;
+  const storageKeys = Array.isArray(rule.storageKeys) ? rule.storageKeys : [];
+  if (storageKeys.length && remote.storage) {
+    const data = {};
+    for (const k of storageKeys) {
+      if (typeof remote.storage[k] === 'string' && remote.storage[k]) data[k] = remote.storage[k];
+    }
+    if (Object.keys(data).length) {
+      ns = await broadcastStorage(origin, data, true);
+      if (ns) await putStat(origin, { storage: data, storageCount: Object.keys(data).length });
+    }
+  }
 
   await putStat(origin, {
     localVer: rv,
@@ -376,7 +458,12 @@ async function doPull(origin, { force = false, reload = false } = {}) {
     headerCount: nh,
   });
   await broadcast(origin, remote.headers || {});
-  await addEvent(origin, `采纳云端 v${rv}（${nc} cookie / ${nh} header${remote.device ? ` ← ${remote.device}` : ''}）`);
+  await addEvent(
+    origin,
+    `采纳云端 v${rv}（${nc} cookie / ${nh} header${ns ? ` / ${ns} 页 storage` : ''}${
+      remote.device ? ` ← ${remote.device}` : ''
+    }）`
+  );
 
   // 有些站点的路由守卫只看 cookie 在不在，页面不刷新就不会重读。
   // 只有版本前进才自动刷新；只有用户手动「用云端覆盖」才强制刷一次。
@@ -549,6 +636,10 @@ async function siteInfo(origin) {
       headers: Object.fromEntries(
         Object.entries(stat.headers || {}).map(([k, v]) => [k, fingerprint(v)])
       ),
+      // localStorage 值同样只给指纹，UI 不需要明文
+      storage: Object.fromEntries(
+        Object.entries(stat.storage || {}).map(([k, v]) => [k, fingerprint(v)])
+      ),
     },
     candidates: HEADER_CANDIDATES,
   };
@@ -701,6 +792,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
 
+        case 'storage-snapshot': {
+          // 页面脚本把配置过的 localStorage key 报上来；没配 key 的站点忽略
+          const origin = msg.origin;
+          const rule = await getRule(origin);
+          if (!rule || !rule.enabled) {
+            sendResponse({ ignored: true });
+            break;
+          }
+          const keys = Array.isArray(rule.storageKeys) ? rule.storageKeys : [];
+          if (!keys.length) {
+            sendResponse({ ignored: true });
+            break;
+          }
+          const stat = await getStat(origin);
+          const cur = { ...(stat.storage || {}) };
+          let changed = false;
+          for (const k of keys) {
+            const v = msg.storage && typeof msg.storage[k] === 'string' ? msg.storage[k] : '';
+            // 值变了才写，避免每次上报都刷一次 storage
+            if (v && cur[k] !== v) {
+              cur[k] = v.slice(0, 64 * 1024);
+              changed = true;
+            }
+          }
+          if (changed) {
+            await putStat(origin, {
+              storage: cur,
+              storageCount: Object.keys(cur).length,
+            });
+            await addEvent(origin, `捕获 localStorage：${Object.keys(cur).join(', ')}`);
+          }
+          sendResponse({ ok: true, count: Object.keys(cur).length });
+          break;
+        }
+
         case 'watch-list': {
           // bridge 问「这个站点要盯哪些 header、按什么标准判失效」
           const rule = await getRule(msg.origin);
@@ -716,6 +842,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             deny: HEADER_DENY,
             failCodes: rule.authFailCodes || [],
             failStatus: rule.authFailStatus || [401, 403],
+            storageKeys: rule.storageKeys || [],
           });
           break;
         }

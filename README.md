@@ -169,6 +169,19 @@ WebDAV 往返、规则 CRUD、状态上限、同名 cookie 去重、内置预设
 `HEADER_DENY` 里的是永不同步的（`cookie`、`host`、`content-length`、`user-agent` 等），
 改这些要么让请求坏掉，要么纯属泄漏。
 
+## localStorage 是怎么工作的
+
+有些站点的登录态不在 cookie 也不在请求头，而是存在页面自己的 localStorage 里
+（CheapRouter 这类 SPA）。光注入 header 不够：新设备 localStorage 为空，
+前端路由守卫在发请求之前就跳登录页，注入根本没有对象。
+
+在规则里配 `storageKeys`（如 `["auth_token","auth_user","refresh_token","token_expires_at"]`）后：
+
+1. **捕获**：页面脚本读取这些 key 的值，随快照一起上传
+2. **注入**：拉取云端后，页面脚本把值写回本机 localStorage 并刷新；页面重走路由守卫，读到登录态就进去了
+
+留空表示完全不碰 localStorage。只同步显式列出的 key，其他数据不动。
+
 ## 安全边界
 
 - **不点不同步**：没有规则的站点，扩展连 `chrome.cookies` 都不调
