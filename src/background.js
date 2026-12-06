@@ -313,7 +313,7 @@ async function doPush(origin) {
   return { ok: true, ver: snap.ver, r };
 }
 
-async function doPull(origin, { force = false } = {}) {
+async function doPull(origin, { force = false, reload = false } = {}) {
   const cfg = await loadCfg();
   const rule = await getRule(origin);
   if (!rule || !rule.enabled) return { skipped: 'not-enabled' };
@@ -346,9 +346,9 @@ async function doPull(origin, { force = false } = {}) {
   await addEvent(origin, `采纳云端 v${rv}（${nc} cookie / ${nh} header${remote.device ? ` ← ${remote.device}` : ''}）`);
 
   // 有些站点的路由守卫只看 cookie 在不在，页面不刷新就不会重读。
-  // 只在云端版本真的前进时刷新：版本没变还刷新，页面会再次鉴权失败、
-  // 再次触发自愈，来回刷新停不下来。
-  if (rule.reloadAfterApply && rv > before) {
+  // 只有版本前进才自动刷新；只有用户手动「用云端覆盖」才强制刷一次。
+  // 版本没变还自动刷新，页面会再次鉴权失败、再次触发自愈，来回刷个不停。
+  if (rule.reloadAfterApply && (rv > before || reload)) {
     const tabs = await chrome.tabs.query({ url: [`${origin}/*`] }).catch(() => []);
     for (const t of tabs) {
       if (t.id) chrome.tabs.reload(t.id).catch(() => {});
@@ -429,13 +429,17 @@ async function onAuthFail(origin, detail) {
   return { recovered: false, cleared, health: hc };
 }
 
-async function syncNow(origin, direction = 'both') {
+/**
+ * force 只表示「忽略版本检查、照样写一遍」，要显式传。
+ * 定时轮询用的是普通 pull，否则每 15 秒都会重复采纳同一份云端数据。
+ */
+async function syncNow(origin, direction = 'both', force = false) {
   if (busy.has(origin)) return { busy: true };
   busy.add(origin);
   try {
     const out = {};
     if (direction === 'push' || direction === 'both') out.push = await doPush(origin);
-    if (direction === 'pull' || direction === 'both') out.pull = await doPull(origin, { force: direction === 'pull' });
+    if (direction === 'pull' || direction === 'both') out.pull = await doPull(origin, { force, reload: force });
     return out;
   } catch (e) {
     await putStat(origin, { lastResult: 'error', lastError: String(e).slice(0, 200) });
@@ -512,7 +516,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
 
         case 'sync-now':
-          sendResponse(await syncNow(msg.origin, msg.direction || 'both'));
+          sendResponse(await syncNow(msg.origin, msg.direction || 'both', !!msg.force));
           break;
 
         case 'rules-list':

@@ -211,7 +211,8 @@ $('pull').addEventListener('click', async () => {
   const btn = $('pull');
   btn.disabled = true;
   btn.textContent = '拉取中…';
-  await call('sync-now', { origin, direction: 'pull' });
+  // 用户明确要求用云端覆盖本机，传 force 跳过版本检查。
+  await call('sync-now', { origin, direction: 'pull', force: true });
   btn.textContent = '用云端覆盖';
   btn.disabled = false;
   await refresh();
