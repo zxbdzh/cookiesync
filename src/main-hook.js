@@ -108,10 +108,20 @@
       try {
         const n = String(name).toLowerCase();
         if (interesting(n)) {
-          if (watch.has(n) && current[n] && String(value) !== current[n]) {
-            return origSet.call(this, name, current[n]);
+          const v = String(value);
+          if (watch.has(n) && current[n] && v !== current[n]) {
+            // 页面自己换了新值（典型：重新登录后拿到的 token）就以页面为准。
+            // 继续用云端旧值覆盖，会让刚登录成功的请求立刻被判过期。
+            if (captured[n] !== v) {
+              captured[n] = v;
+              current[n] = v;
+              post('seen', { name: n, value: v });
+            } else {
+              return origSet.call(this, name, current[n]);
+            }
+          } else {
+            report(n, v);
           }
-          report(n, value);
         }
       } catch (_) {}
       return origSet.apply(this, arguments);
@@ -160,8 +170,15 @@
           const n = String(k).toLowerCase();
           if (!interested(n)) continue;
           if (watch.has(n) && current[n] && v !== current[n]) {
-            h.set(k, current[n]);
-            changed = true;
+            // 同 XHR：页面已经换了新值就让页面赢，别拿云端旧值盖回去。
+            if (captured[n] !== v) {
+              captured[n] = v;
+              current[n] = v;
+              post('seen', { name: n, value: v });
+            } else {
+              h.set(k, current[n]);
+              changed = true;
+            }
           } else {
             report(n, v);
           }

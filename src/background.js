@@ -230,28 +230,58 @@ async function runHealthCheck(origin, rule, stat) {
  * 施加
  * ========================================================== */
 
+/** 站点自己写 cookie 的时间：用户刚登录时旧请求的失败不能拿来判死。 */
+const localCookieWrites = new Map();
+let applyingCookies = 0;
+
+chrome.cookies.onChanged.addListener((info) => {
+  // 扩展自己写 cookie 不算用户操作
+  if (applyingCookies > 0 || info.removed) return;
+  const host = String(info.cookie.domain || '').replace(/^\./, '');
+  if (host) localCookieWrites.set(host, Date.now());
+});
+
+/** 本机 cookie 是否比云端快照更新：JWT 比签发时间，普通 cookie 比过期时间。 */
+function isNewerLocal(local, remote) {
+  const localIssued = jwtIssuedAt(local.value);
+  const remoteIssued = jwtIssuedAt(remote.value);
+  if (localIssued && remoteIssued) return localIssued > remoteIssued;
+  if (local.expirationDate && remote.expirationDate) {
+    return local.expirationDate > remote.expirationDate + 1;
+  }
+  return false;
+}
+
 async function applyCookies(cookies, origin) {
   let n = 0;
-  for (const c of cookies || []) {
-    const raw = String(c.domain || new URL(origin).hostname);
-    const host = raw.replace(/^\./, '');
-    const detail = {
-      url: `https://${host}${c.path || '/'}`,
-      name: c.name,
-      value: c.value,
-      path: c.path || '/',
-      // 属性全部跟随云端原值：httpOnly 写错会让前端读不到或削弱安全
-      secure: !!c.secure,
-      httpOnly: !!c.httpOnly,
-      sameSite: c.sameSite || 'unspecified',
-    };
-    if (raw.startsWith('.')) detail.domain = raw;
-    if (c.expirationDate) detail.expirationDate = c.expirationDate;
-    try {
-      if (await chrome.cookies.set(detail)) n += 1;
-    } catch (e) {
-      log('写 cookie 失败', c.name, String(e));
+  applyingCookies += 1;
+  try {
+    for (const c of cookies || []) {
+      const raw = String(c.domain || new URL(origin).hostname);
+      const host = raw.replace(/^\./, '');
+      const detail = {
+        url: `https://${host}${c.path || '/'}`,
+        name: c.name,
+        value: c.value,
+        path: c.path || '/',
+        // 属性全部跟随云端原值：httpOnly 写错会让前端读不到或削弱安全
+        secure: !!c.secure,
+        httpOnly: !!c.httpOnly,
+        sameSite: c.sameSite || 'unspecified',
+      };
+      if (raw.startsWith('.')) detail.domain = raw;
+      if (c.expirationDate) detail.expirationDate = c.expirationDate;
+      try {
+        // 刚在本机登录拿到的凭证通常比云端新，写回旧值等于把登录态顶掉。
+        const existing = await chrome.cookies.get({ url: detail.url, name: c.name });
+        if (existing && existing.value !== c.value && isNewerLocal(existing, c)) continue;
+        if (await chrome.cookies.set(detail)) n += 1;
+      } catch (e) {
+        log('写 cookie 失败', c.name, String(e));
+      }
     }
+  } finally {
+    applyingCookies -= 1;
   }
   return n;
 }
@@ -397,6 +427,16 @@ async function onAuthFail(origin, detail) {
   const rule = await getRule(origin);
   if (!rule || !rule.enabled) return { ignored: 'not-enabled' };
   if (!rule.autoHeal) return { ignored: 'autoHeal-off' };
+
+  // 用户刚在本机登录时，登录前发出的旧请求可能还在报失败。
+  // 这一会儿拉云端、跑健康检查都会把刚拿到的会话判死甚至清掉。
+  const host = new URL(origin).hostname;
+  const now0 = Date.now();
+  const freshLogin = [...localCookieWrites].some(
+    ([h, t]) =>
+      now0 - t < 20000 && (h === host || host.endsWith(`.${h}`) || h.endsWith(`.${host}`))
+  );
+  if (freshLogin) return { ignored: 'fresh-login' };
 
   // 页面每 5 秒就会报一次失败，但云端凭证通常不会这么快更新。
   // 30 秒内只处理一次，避免后台日志和通道请求被刷屏。
