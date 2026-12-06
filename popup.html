@@ -5,78 +5,382 @@
     <title>登录态同步</title>
     <style>
       :root {
-        --bg: #111827;
-        --fg: #e5e7eb;
-        --muted: #9ca3af;
-        --line: rgba(255, 255, 255, 0.08);
-        --btn: #1f2937;
-        --btn-hover: #374151;
-        --brand: #2563eb;
-        --danger: #dc2626;
+        --bg: #0b0d10;
+        --panel: #12151a;
+        --panel-2: #171b22;
+        --line: rgba(255, 255, 255, 0.075);
+        --line-strong: rgba(255, 255, 255, 0.14);
+        --fg: #e8eaed;
+        --muted: #8d95a3;
+        --brand: #2dd4bf;
+        --brand-ink: #04211d;
+        --danger: #f87171;
+        --ok: #34d399;
+        --warn: #fbbf24;
+        --radius: 10px;
+        --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
       }
-      * { box-sizing: border-box; }
+      * {
+        box-sizing: border-box;
+      }
       body {
         margin: 0;
         width: 320px;
         background: var(--bg);
         color: var(--fg);
-        font: 12px/1.55 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        font: 12px/1.55 ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+          sans-serif;
         -webkit-font-smoothing: antialiased;
+        animation: page-in 0.18s var(--ease) both;
       }
+      @keyframes page-in {
+        from {
+          opacity: 0;
+          transform: translateY(3px);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        body,
+        .dot.ok,
+        button {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+
+      /* 顶栏：品牌、站点、总开关 */
       .hd {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 10px 12px;
-        border-bottom: 1px solid var(--line);
+        gap: 9px;
+        padding: 11px 12px;
       }
-      .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; flex: none; }
-      .host { flex: 1; font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      button {
-        padding: 5px 10px;
+      .mark {
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        flex: none;
         border-radius: 7px;
+        background: var(--brand);
+        color: var(--brand-ink);
+      }
+      .site {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .host {
+        font-weight: 600;
+        font-size: 13px;
+        letter-spacing: -0.01em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #5b6472;
+        flex: none;
+        transition: background-color 0.2s var(--ease);
+      }
+      .dot.ok {
+        animation: breathe 2.6s ease-in-out infinite;
+      }
+      @keyframes breathe {
+        0%,
+        100% {
+          box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.35);
+        }
+        50% {
+          box-shadow: 0 0 0 4px rgba(52, 211, 153, 0);
+        }
+      }
+
+      /* 元信息：通道与同步状态 */
+      .meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 12px 10px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .meta .k {
+        opacity: 0.75;
+      }
+      .meta .v {
+        color: var(--fg);
+        max-width: 120px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .meta #state {
+        flex: 1;
+        min-width: 0;
+        max-width: none;
+      }
+      .meta .sep {
+        width: 1px;
+        height: 10px;
+        background: var(--line-strong);
+      }
+      .mono {
+        font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      button {
+        padding: 6px 11px;
+        border-radius: 8px;
         cursor: pointer;
-        background: var(--btn);
+        background: var(--panel-2);
         color: var(--fg);
         border: 1px solid var(--line);
         font: inherit;
         font-size: 11.5px;
+        transition:
+          background-color 0.15s var(--ease),
+          border-color 0.15s var(--ease),
+          transform 0.08s var(--ease),
+          color 0.15s var(--ease);
       }
-      button:hover { background: var(--btn-hover); }
-      button.primary { background: var(--brand); border-color: var(--brand); }
-      button.primary:hover { background: #1d4ed8; }
-      button.danger { background: transparent; border-color: rgba(220, 38, 38, 0.5); color: #fca5a5; }
-      button.danger:hover { background: rgba(220, 38, 38, 0.15); }
-      button:disabled { opacity: 0.45; cursor: default; }
+      button:hover {
+        background: #1d222b;
+        border-color: var(--line-strong);
+      }
+      button:active {
+        transform: scale(0.985);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 1px;
+      }
+      button.primary {
+        background: var(--brand);
+        border-color: var(--brand);
+        color: var(--brand-ink);
+        font-weight: 600;
+      }
+      button.primary:hover {
+        background: #5eead4;
+        border-color: #5eead4;
+      }
+      /* 停止同步是回到空闲，不是破坏性操作，用中性描边 */
+      button.stop {
+        background: transparent;
+        border-color: var(--line-strong);
+        color: var(--muted);
+      }
+      button.stop:hover {
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--fg);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+        transform: none;
+      }
+      /* 未启用时主按钮应退回中性，避免看起来还能点 */
+      button.primary:disabled {
+        background: var(--panel-2);
+        border-color: var(--line);
+        color: var(--muted);
+        opacity: 1;
+      }
 
-      .section { padding: 8px 12px; border-bottom: 1px solid var(--line); }
-      .section:last-of-type { border-bottom: none; }
-      .row { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
-      .row label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
-      .row .grow { flex: 1; }
-      .muted { color: var(--muted); }
-      .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+      .section {
+        padding: 9px 12px;
+        border-top: 1px solid var(--line);
+      }
+      .section-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 4px;
+        color: var(--muted);
+        font-size: 10.5px;
+        letter-spacing: 0.04em;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 4px 0;
+      }
+      .row label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+      }
+      .row .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      input[type="checkbox"] {
+        appearance: none;
+        width: 15px;
+        height: 15px;
+        margin: 0;
+        flex: none;
+        display: inline-grid;
+        place-content: center;
+        border: 1.5px solid #3b4450;
+        border-radius: 5px;
+        background: #0f1216;
+        cursor: pointer;
+        transition:
+          background-color 0.15s var(--ease),
+          border-color 0.15s var(--ease);
+      }
+      input[type="checkbox"]::before {
+        content: "";
+        width: 8px;
+        height: 4px;
+        border-left: 2px solid var(--brand-ink);
+        border-bottom: 2px solid var(--brand-ink);
+        transform: rotate(-45deg) scale(0);
+        transition: transform 0.15s var(--ease);
+      }
+      input[type="checkbox"]:checked {
+        background: var(--brand);
+        border-color: var(--brand);
+      }
+      input[type="checkbox"]:checked::before {
+        transform: rotate(-45deg) scale(1);
+      }
+      input[type="checkbox"]:focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 1px;
+      }
 
-      .hlist { margin-top: 6px; max-height: 132px; overflow: auto; }
+      .hlist {
+        margin-top: 6px;
+        max-height: 128px;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+      .hlist::-webkit-scrollbar {
+        width: 8px;
+      }
+      .hlist::-webkit-scrollbar-thumb {
+        background: #2a303a;
+        border: 2px solid var(--bg);
+        border-radius: 8px;
+      }
       .hitem {
         display: flex;
         align-items: center;
         gap: 6px;
-        padding: 3px 0;
+        padding: 4px 2px;
+        border-radius: 6px;
+        transition: background-color 0.12s var(--ease);
       }
-      .hitem input { flex: none; }
-      .hitem .n { flex: 1; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-      .hitem .v { color: var(--muted); font-size: 10.5px; }
+      .hitem:hover {
+        background: rgba(255, 255, 255, 0.035);
+      }
+      .hitem input {
+        flex: none;
+      }
+      .hitem .n {
+        flex: 1;
+        min-width: 0;
+        font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .hitem .v {
+        color: var(--muted);
+        font-size: 10.5px;
+        max-width: 96px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
 
-      .acts { display: flex; gap: 6px; padding: 8px 12px; }
-      .acts button { flex: 1; }
+      .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px 12px 4px;
+      }
+      .actions button {
+        width: 100%;
+        padding: 8px 11px;
+        font-size: 12px;
+      }
+      .tools {
+        display: flex;
+        gap: 6px;
+        padding: 0 12px;
+      }
+      .tools button {
+        flex: 1;
+      }
+      .danger-row {
+        padding: 8px 12px 10px;
+        text-align: right;
+      }
+      .danger-row button {
+        background: none;
+        border: none;
+        color: var(--danger);
+        font-size: 11px;
+        padding: 3px 4px;
+      }
+      .danger-row button:hover {
+        background: rgba(248, 113, 113, 0.1);
+      }
 
-      .empty { padding: 16px 14px; color: var(--muted); line-height: 1.7; }
-      .warn { color: #fbbf24; }
-      .err { color: #fca5a5; }
-      .log { padding: 6px 12px 10px; color: var(--muted); font-size: 10.5px; max-height: 70px; overflow: auto; }
-      .log div { margin: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .hidden { display: none !important; }
+      .empty {
+        padding: 18px 14px;
+        color: var(--muted);
+        line-height: 1.7;
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .err {
+        color: #fca5a5;
+      }
+      .logwrap {
+        border-top: 1px solid var(--line);
+        padding: 8px 12px 10px;
+      }
+      .logtitle {
+        color: var(--muted);
+        font-size: 10.5px;
+        letter-spacing: 0.04em;
+        margin-bottom: 4px;
+      }
+      .log {
+        color: var(--muted);
+        font-size: 10.5px;
+        max-height: 64px;
+        overflow: auto;
+        font-variant-numeric: tabular-nums;
+      }
+      .log div {
+        margin: 2px 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .hidden {
+        display: none !important;
+      }
     </style>
   </head>
   <body>
@@ -86,9 +390,25 @@
 
     <div id="main" class="hidden">
       <div class="hd">
-        <span class="dot" id="dot"></span>
-        <span class="host" id="host">—</span>
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.5.5l2.4-2.4a5 5 0 0 0-7-7L11.4 5.6" />
+            <path d="M14 11a5 5 0 0 0-7.5-.5L4.1 12.9a5 5 0 0 0 7 7l1.5-1.5" />
+          </svg>
+        </span>
+        <span class="site">
+          <span class="dot" id="dot"></span>
+          <span class="host" id="host">—</span>
+        </span>
         <button id="toggle" class="primary">开始同步</button>
+      </div>
+
+      <div class="meta">
+        <span class="k">通道</span>
+        <span class="v mono" id="ch">—</span>
+        <span class="sep" aria-hidden="true"></span>
+        <span class="k">状态</span>
+        <span class="v" id="state">—</span>
       </div>
 
       <div class="section hidden" id="presetBox">
@@ -99,6 +419,7 @@
       </div>
 
       <div class="section" id="opts">
+        <div class="section-title"><span>同步内容</span></div>
         <div class="row">
           <label><input type="checkbox" id="syncCookies" /> Cookie</label>
           <span class="grow muted" id="cookieInfo">—</span>
@@ -110,24 +431,22 @@
         <div class="hlist" id="hlist"></div>
       </div>
 
-      <div class="section">
-        <div class="row"><span class="muted" style="width: 44px">通道</span><span class="mono" id="ch">—</span></div>
-        <div class="row"><span class="muted" style="width: 44px">状态</span><span id="state">—</span></div>
+      <div class="actions">
+        <button id="sync" class="primary">立即同步</button>
+        <button id="pull">用云端覆盖本机</button>
       </div>
-
-      <div class="acts">
-        <button id="sync">立即同步</button>
-        <button id="pull">用云端覆盖</button>
-      </div>
-      <div class="acts">
+      <div class="tools">
         <button id="opt">设置</button>
         <button id="clear">清掉本机凭证</button>
       </div>
-      <div class="acts">
-        <button id="del" class="danger">删除规则</button>
+      <div class="danger-row">
+        <button id="del">删除规则</button>
       </div>
 
-      <div class="log" id="log"></div>
+      <div class="logwrap">
+        <div class="logtitle">最近记录</div>
+        <div class="log" id="log"></div>
+      </div>
     </div>
 
     <script type="module" src="popup.js"></script>

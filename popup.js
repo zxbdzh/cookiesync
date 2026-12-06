@@ -77,10 +77,12 @@ function render() {
 
   const dot = $('dot');
   dot.style.background = !enabled ? '#94a3b8' : DOT[stat.lastResult] || DOT.ok;
+  // ok 状态让圆点轻微呼吸；停止或出错时静止，避免持续闪烁干扰。
+  dot.className = enabled && stat.lastResult !== 'error' ? 'dot ok' : 'dot';
 
   const toggle = $('toggle');
   toggle.textContent = enabled ? '停止同步' : '开始同步';
-  toggle.className = enabled ? 'danger' : 'primary';
+  toggle.className = enabled ? 'stop' : 'primary';
 
   // 未启用时把选项区灰掉，避免误以为已经在同步
   const opts = $('opts');
@@ -112,6 +114,8 @@ function render() {
         ? `<span class="err">${stat.lastError || '出错'}</span>`
         : `${stat.lastResult} · ${fmtTime(stat.syncedAt)}`;
   $('state').innerHTML = stateText;
+  // 错误信息可能超出一行，截断后仍能用悬停看到全文。
+  $('state').title = $('state').textContent;
 
   $('sync').disabled = !enabled;
   $('pull').disabled = !enabled;
