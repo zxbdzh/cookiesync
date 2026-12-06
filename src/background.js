@@ -319,11 +319,12 @@ async function doPull(origin, { force = false } = {}) {
   if (!rule || !rule.enabled) return { skipped: 'not-enabled' };
 
   const stat = await getStat(origin);
+  const before = Number(stat.localVer || 0);
   const remote = await pullSnapshot(cfg, origin);
   if (!remote) return { skipped: 'empty-remote' };
 
   const rv = Number(remote.ver) || 0;
-  if (!force && rv <= Number(stat.localVer || 0)) {
+  if (!force && rv <= before) {
     await putStat(origin, { syncedAt: Date.now(), lastResult: 'ok', lastError: '' });
     return { inSync: true };
   }
@@ -344,8 +345,10 @@ async function doPull(origin, { force = false } = {}) {
   await broadcast(origin, remote.headers || {});
   await addEvent(origin, `采纳云端 v${rv}（${nc} cookie / ${nh} header${remote.device ? ` ← ${remote.device}` : ''}）`);
 
-  // 有些站点的路由守卫只看 cookie 在不在，页面不刷新就不会重读
-  if (rule.reloadAfterApply) {
+  // 有些站点的路由守卫只看 cookie 在不在，页面不刷新就不会重读。
+  // 只在云端版本真的前进时刷新：版本没变还刷新，页面会再次鉴权失败、
+  // 再次触发自愈，来回刷新停不下来。
+  if (rule.reloadAfterApply && rv > before) {
     const tabs = await chrome.tabs.query({ url: [`${origin}/*`] }).catch(() => []);
     for (const t of tabs) {
       if (t.id) chrome.tabs.reload(t.id).catch(() => {});
@@ -386,15 +389,26 @@ async function clearLocalCredentials(origin, rule) {
   return n;
 }
 
+/** 同一站点最近一次自动自愈的时间，防止凭证真失效时反复拉取和刷新。 */
+const authFailAt = new Map();
+const AUTH_FAIL_COOLDOWN = 30000;
+
 async function onAuthFail(origin, detail) {
   const rule = await getRule(origin);
   if (!rule || !rule.enabled) return { ignored: 'not-enabled' };
   if (!rule.autoHeal) return { ignored: 'autoHeal-off' };
 
+  // 页面每 5 秒就会报一次失败，但云端凭证通常不会这么快更新。
+  // 30 秒内只处理一次，避免后台日志和通道请求被刷屏。
+  const now = Date.now();
+  if (now - (authFailAt.get(origin) || 0) < AUTH_FAIL_COOLDOWN) return { ignored: 'cooldown' };
+  authFailAt.set(origin, now);
+
   const tag = detail.code || detail.status || '?';
   await addEvent(origin, `页面报鉴权失败（${tag}），去云端找新凭证`);
 
   const before = (await getStat(origin)).localVer;
+  // 版本没前进时 doPull 不会刷新页面，所以这里直接 force 拉取是安全的。
   const r = await doPull(origin, { force: true }).catch((e) => ({ error: String(e) }));
   const after = (await getStat(origin)).localVer;
 
