@@ -435,15 +435,24 @@ async function doPull(origin, { force = false, reload = false } = {}) {
 
   // localStorage 只能由页面脚本写；页面脚本收到后自己刷新一次
   let ns = 0;
-  const storageKeys = Array.isArray(rule.storageKeys) ? rule.storageKeys : [];
-  if (storageKeys.length && remote.storage) {
+  const configured = Array.isArray(rule.storageKeys) ? rule.storageKeys : [];
+  const auto = rule.autoDetectStorage !== false;
+  if (remote.storage && (configured.length || auto)) {
     const data = {};
-    for (const k of storageKeys) {
-      if (typeof remote.storage[k] === 'string' && remote.storage[k]) data[k] = remote.storage[k];
+    for (const [k, v] of Object.entries(remote.storage)) {
+      if (typeof v !== 'string' || !v) continue;
+      // 自动发现开着时云端带来的 key 全部采纳：对方上传前已按同一套启发式筛过，
+      // 拉取方本机往往还没有登录态，靠它自己枚举是发现不了任何 key 的
+      if (auto || configured.includes(k)) data[k] = v;
     }
     if (Object.keys(data).length) {
       ns = await broadcastStorage(origin, data, true);
-      if (ns) await putStat(origin, { storage: data, storageCount: Object.keys(data).length });
+      if (ns) {
+        await putStat(origin, { storage: data, storageCount: Object.keys(data).length });
+        // 补进规则，之后本机再上传时才会带上这些 key
+        const merged = [...new Set([...configured, ...Object.keys(data)])];
+        if (merged.length !== configured.length) await putRule(origin, { storageKeys: merged });
+      }
     }
   }
 
