@@ -422,6 +422,29 @@ async function doPull(origin, { force = false, reload = false } = {}) {
 
   const rv = Number(remote.ver) || 0;
   if (!force && rv <= before) {
+    // 版本没变一般直接返回。但本机可能在上次拉取时还不会写 localStorage
+    // （旧版本只认显式 key），云端有 storage 而本机一条都没有，这里补一次。
+    // 只补缺的 key，不覆盖已有值，避免和页面自己刷新的 token 打架。
+    const missing = {};
+    if (remote.storage && rule.autoDetectStorage !== false) {
+      for (const [k, v] of Object.entries(remote.storage)) {
+        if (typeof v === 'string' && v && !(stat.storage && stat.storage[k])) missing[k] = v;
+      }
+    }
+    if (Object.keys(missing).length) {
+      const n = await broadcastStorage(origin, missing, true);
+      if (n) {
+        await putStat(origin, {
+          storage: { ...(stat.storage || {}), ...missing },
+          storageCount: Object.keys({ ...(stat.storage || {}), ...missing }).length,
+          syncedAt: Date.now(),
+          lastResult: 'ok',
+          lastError: '',
+        });
+        await addEvent(origin, `补写云端 localStorage：${Object.keys(missing).join(', ')}`);
+        return { inSync: true, patched: n };
+      }
+    }
     await putStat(origin, { syncedAt: Date.now(), lastResult: 'ok', lastError: '' });
     return { inSync: true };
   }
