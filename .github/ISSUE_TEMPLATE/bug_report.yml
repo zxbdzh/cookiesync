@@ -1,0 +1,42 @@
+name: 问题反馈 / Bug report
+description: 报告登录态同步扩展中可复现的问题。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **这是公开的 Issue。** 请勿上传 Cookie、请求头、口令、站点地址、通道配置、存储导出或真实账号信息。
+  - type: input
+    id: area
+    attributes:
+      label: 涉及的功能
+      placeholder: 站点开关、同步通道、跨设备同步或停用行为
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 使用环境
+      description: 浏览器和扩展版本、设备数量、同步通道类型。无需提供通道地址。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何复现
+      description: 仅用 example.com 和测试配置描述操作。注明站点开关是否开启、问题出现在哪台设备。
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际发生了什么
+      description: 写出看到的现象和出现频率。附图前请遮住私人信息。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望发生什么
+      placeholder: 例如没有启用的站点应始终保持不同步。
+    validations:
+      required: true
