@@ -1,0 +1,40 @@
+name: 功能建议 / Feature request
+description: 描述希望登录态同步扩展解决的具体需求。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **这是公开的 Issue。** 请勿上传 Cookie、请求头、口令、站点地址、通道配置、存储导出或真实账号信息。
+  - type: input
+    id: area
+    attributes:
+      label: 涉及的功能
+      placeholder: 站点开关、同步通道、跨设备同步或停用行为
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你想完成什么
+      placeholder: 例如希望更清楚地看到哪些测试站点已启用同步。
+    validations:
+      required: true
+  - type: textarea
+    id: difficulty
+    attributes:
+      label: 现在怎么做，哪里不方便
+      description: 请描述一次具体操作，以及它造成的影响。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望如何改进
+      description: 说明希望发生的变化，以及怎样才算解决了问题。
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 试过的替代办法（可选）
+      description: 可以补充其他建议或不希望改变的现有行为。
